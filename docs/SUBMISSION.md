@@ -27,7 +27,7 @@ A hold is a right, never a duty. The most a question can cost is on the card bef
 
 ## What is new
 
-We read the pages of all 133 projects in this hackathon. Trading agents here keep the AI inside a vault with limits, or let it ask and take what is left. None lets the agent act at machine speed while the person keeps the yes. On HSKSwap this is affordable for a specific reason we measured: the pools run behind the exchanges, so the desk buys at a discount and is not standing at zero when you walk away.
+We went through the names and summaries of the 133 projects listed on December 1. The trading agents keep the AI inside a vault with limits, or let it ask and take what is left. We found none that lets the agent act at machine speed while the person keeps the yes. On HSKSwap this is affordable for a specific reason we measured: the pools run behind the exchanges, so the desk buys at a discount and is not standing at zero when you walk away.
 
 ## What the AI can and cannot do
 
