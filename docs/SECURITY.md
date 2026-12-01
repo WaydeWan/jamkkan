@@ -40,7 +40,7 @@ On December 1 an independent reviewer attacked the first published version and f
 9. Yes to a question without a hold took whatever price came; no to a hold that was ahead gave the gain to the desk; two clicks could collide.
 10. Smaller things: an invented "repeat" veto counted, the chat could hold outside the settings, the local server accepted other host names.
 
-Each fix was checked by breaking it again: 30 broken versions of the contract, one change each, run against the tests. The tests caught all but one, which removes a second line of defence that the first one already covers.
+The tests were checked by breaking the contract again: 31 broken versions, one change each. They caught 30. The one they miss only leaves values behind after a swap that nothing reads outside a swap.
 
 ## Tests
 

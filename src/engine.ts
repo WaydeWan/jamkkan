@@ -112,6 +112,7 @@ export class Engine {
   private timer: NodeJS.Timeout | null = null;
   private lastVol = 0;
   private hands = new Map<number, Promise<unknown>>();
+  private lastError = new Map<string, number>();
   readonly fork: Fork;
   readonly feeds: Feeds;
 
@@ -123,13 +124,22 @@ export class Engine {
     this.changed();
   }
 
+  /** A problem that repeats is written down once in five minutes, not every few seconds. */
+  private problem(error: unknown, data: Record<string, unknown> = {}) {
+    const message = (error as Error).message.split('\n')[0].slice(0, 160);
+    const key = canonical({ ...data, message });
+    if (Date.now() - (this.lastError.get(key) ?? 0) < 300_000) return;
+    this.lastError.set(key, Date.now());
+    this.note('error', { ...data, message });
+  }
+
   changed() { for (const l of this.listeners) l(); }
 
   async start(intervalMs = 4000) {
     await this.refreshMarket();
     await this.refreshMoney();
     const loop = async () => {
-      try { await this.tick(); } catch (error) { this.note('error', { message: (error as Error).message.slice(0, 160) }); }
+      try { await this.tick(); } catch (error) { this.problem(error); }
       this.timer = setTimeout(loop, intervalMs);
     };
     this.timer = setTimeout(loop, 10);
@@ -401,7 +411,7 @@ export class Engine {
     for (const card of this.cards) {
       if (card.status !== 'open' && card.status !== 'asking') continue;
       // a problem with one card must not stop the others
-      try { await this.watch(card); } catch (error) { this.note('error', { card: card.id, message: (error as Error).message.slice(0, 160) }); }
+      try { await this.watch(card); } catch (error) { this.problem(error, { card: card.id }); }
     }
   }
 
