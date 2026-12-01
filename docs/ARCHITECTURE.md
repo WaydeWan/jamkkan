@@ -40,7 +40,7 @@ TypeScript run by Node 24 as it is, one dependency (viem). The page is plain HTM
 
 ## From the demo to mainnet
 
-- Deploy a desk with a writer's funds, set the three markets, start the quoter and the agent with two separate keys.
+- `contracts/script/Deploy.s.sol` deploys a desk with the three HSKSwap markets, small limits and opening paused. Simulated against HSK Chain mainnet on December 1 (about 5.3M gas, 2.7 HSK at 500 gwei); not broadcast. Then the writer funds it and starts the quoter and the agent with two separate keys.
 - The page talks to the person's own wallet for the Permit2 signature (`eth_signTypedData_v4`) instead of the demo key.
 - Questions go out as push messages; the card is already a phone layout.
 - Several desks: the agent collects quotes and takes the cheapest. The contract does not change.
