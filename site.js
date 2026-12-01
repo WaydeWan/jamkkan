@@ -2,7 +2,7 @@
 // RPC, prices from Binance and Gate, 30-day statistics from stats.json. The rules are those of src/pricing.ts.
 const RPC = ['https://mainnet.hsk.xyz', 'https://mainnet02.hashkeychain.net'];
 const SIZE = 100;
-const VIDEO = 'AiI-Ww_vF_c';
+const VIDEO = '8j4wu_Mt5Es';
 const MARKETS = {
   WHSK: { pool: '0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC', dec: 18, at: 'Gate', url: 'https://api.gateio.ws/api/v4/spot/tickers?currency_pair=HSK_USDT', read: b => (Number(b[0].highest_bid) + Number(b[0].lowest_ask)) / 2 },
   WETH: { pool: '0xb92b79ed6b370D5cFee2E14B1D0983C258304C16', dec: 18, at: 'Binance', url: 'https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=ETHUSDT', read: b => (Number(b.bidPrice) + Number(b.askPrice)) / 2 },
