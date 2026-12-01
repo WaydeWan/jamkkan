@@ -29,10 +29,13 @@ export const statsOf = (asset: Asset, side: Side, s: Stats = stats): MarketStats
 /** The share of the window's fee that is charged even for an instant answer. */
 export const MIN_SHARE = 0.1;
 export const MIN_FEE_USDT = 0.01;
+/** The contract keeps at least this much of the size; a little more, because a sell hold's size is known after the swap. */
+export const KEPT_BPS = 1.01;
 
 /** Fee in bps per hour: twice what a strategic trader cost the writer per hour over the last 30 days, scaled
- * up when the exchange is more volatile than its own 30-day normal, never under the floor. An order that is
- * not better than the exchange pays the missing part on top, because it would be let go at once. */
+ * up when the exchange is more volatile than its own 30-day normal, never under the floor, and more for an order
+ * that is hardly better than the exchanges. An order that is worse than the exchanges is not held at all: whoever
+ * opened and dropped it would leave the desk with the difference (Engine.price). */
 export function feeRate(asset: Asset, side: Side, edgeBps: number, sigmaNow: number | null, s: Stats = stats): number {
   const m = statsOf(asset, side, s);
   const heat = sigmaNow === null ? 1 : Math.max(1, sigmaNow / m.sigmaPerHour);
@@ -49,11 +52,12 @@ export interface HoldPrice {
 }
 
 export function priceHold(asset: Asset, side: Side, sizeUsdt: number, windowMin: number, edgeBps: number, sigmaNow: number | null, s: Stats = stats): HoldPrice {
+  if (edgeBps < 0) throw new RangeError('an order worse than the exchanges has no price');
   const ratePerHour = feeRate(asset, side, edgeBps, sigmaNow, s);
-  // what is missing to the exchange price is not a risk but a certainty
-  const feeBps = ratePerHour * windowMin / 60 + Math.max(0, -edgeBps);
-  const feeUsdt = Math.max(MIN_FEE_USDT, sizeUsdt * feeBps / 1e4);
-  return { ratePerHour, windowMin, feeBps, feeUsdt, minFeeUsdt: Math.max(MIN_FEE_USDT, feeUsdt * MIN_SHARE) };
+  const feeBps = ratePerHour * windowMin / 60;
+  const kept = Math.max(MIN_FEE_USDT, sizeUsdt * KEPT_BPS / 1e4);
+  const feeUsdt = Math.max(kept, sizeUsdt * feeBps / 1e4);
+  return { ratePerHour, windowMin, feeBps, feeUsdt, minFeeUsdt: Math.max(kept, feeUsdt * MIN_SHARE) };
 }
 
 /** Smallest window that covers about twice the expected answer time. */

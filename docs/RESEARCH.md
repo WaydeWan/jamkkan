@@ -38,7 +38,7 @@ The rule in `src/pricing.ts`:
 
 - fee per hour = 2 × the mean loss per hour to a strategic customer over the last 30 days in that market and direction, scaled up when the last 24 hours were more volatile than the 30-day normal, at least 2 bps;
 - charged by the second, at least a tenth of the window's fee;
-- an order that is not better than the exchange pays the missing part on top (it would be let go at once).
+- an order that is hardly better than the exchanges (under 0.2%) pays more per hour; one that is worse is not held at all, because whoever dropped it at once would leave the desk with the difference.
 
 The agent expects an answer after D minutes (quiet hours plus the pace of the last answers), asks for a window of about 2 D, and holds only when waiting D minutes cost more over the last 30 days (mean plus a quarter of the distance to the 95th percentile) than the fee for D minutes. Otherwise it asks without a hold.
 

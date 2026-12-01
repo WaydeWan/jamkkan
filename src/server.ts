@@ -48,15 +48,22 @@ export function serve(engine: Engine, chat: Chat, { port, onLang }: { port: numb
         const locked = await f.client.readContract({ address: '0xF1B50eD67A9e2CC94Ad3c477779E2d4cBfFf9029', abi: (await import('./abi.ts')).erc20Abi, functionName: 'balanceOf', args: [f.desk] });
         return { call: 'desk owner: withdraw(everything, held tokens included)', result: await f.tryCall('writer', 'withdraw', ['0xF1B50eD67A9e2CC94Ad3c477779E2d4cBfFf9029', locked]) };
       }
+      case 'owner-pool': return { call: 'desk owner: setMarket(a made-up token with its own pool)', result: await f.tryCall('writer', 'setMarket', [f.accounts.other.address, true, 420, 300, 500]) };
       case 'stranger-letgo': return { call: 'stranger: letGo(hold) before it runs out', result: await f.tryCall('other', 'letGo', [id]) };
       default: throw new Error('unknown attack');
     }
   }
 
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const server = createServer(async (req, res) => {
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('content-security-policy', "frame-ancestors 'none'");
+    res.setHeader('x-content-type-options', 'nosniff');
     const url = new URL(req.url ?? '/', 'http://localhost');
     const reply = (code: number, value: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(json(value)); };
     try {
+      // another name that points to this computer is another site
+      if (!hosts.includes(req.headers.host ?? '')) return reply(403, { error: 'other host' });
       if (url.pathname === '/api/state') return reply(200, JSON.parse(snapshot()));
       if (url.pathname === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -73,18 +80,13 @@ export function serve(engine: Engine, chat: Chat, { port, onLang }: { port: numb
         switch (url.pathname) {
           case '/api/answer': return reply(200, await engine.answer(Number(b.card), b.answer === 'yes' ? 'yes' : 'no'));
           case '/api/preview': {
-            const card = engine.cards.find(c => c.id === Number(b.card));
-            if (!card?.holdId) return reply(404, { error: 'no hold behind this question' });
+            // what will be signed, with its exact amounts; a question without a hold gets one first, at the price on the screen
+            const card = await engine.secure(Number(b.card));
             const request = await engine.takeRequest(card);
             const data = takeTypedData(request);
-            return reply(200, { typedData: data, digest: hashTypedData(data) });
+            return reply(200, { card, typedData: data, digest: hashTypedData(data) });
           }
-          case '/api/cashout': {
-            const card = engine.cards.find(c => c.id === Number(b.card) && c.status === 'open');
-            if (!card) return reply(404, { error: 'not open' });
-            await engine.cashOut(card);
-            return reply(200, card);
-          }
+          case '/api/cashout': return reply(200, await engine.cashOut(Number(b.card)));
           case '/api/chat': { onLang(b.lang as Lang); return reply(200, { answer: await chat.say(String(b.text).slice(0, 600), (b.lang as Lang) ?? 'en') }); }
           case '/api/lang': { onLang(b.lang as Lang); return reply(200, {}); }
           case '/api/proposal': { chat.decideProposal(Number(b.id), b.apply === true); return reply(200, {}); }

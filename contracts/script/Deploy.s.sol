@@ -16,6 +16,7 @@ contract Deploy {
     ScriptVm private constant vm = ScriptVm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
     address private constant USDT = 0xF1B50eD67A9e2CC94Ad3c477779E2d4cBfFf9029;
     address private constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address private constant FACTORY = 0x972cA9D1662F5e029cD18327D29026532E84c742;
 
     function run() external returns (HoldDesk desk) {
         require(block.chainid == 177, "HSK Chain mainnet only");
@@ -24,21 +25,26 @@ contract Deploy {
         desk = new HoldDesk(
             USDT,
             PERMIT2,
+            FACTORY,
             quoter,
             HoldDesk.Limits({
                 maxHoldUsdt: 200e6,
                 maxOpenUsdt: 1_000e6,
                 maxDailyUsdt: 2_000e6,
+                maxTraderDailyUsdt: 1_000e6,
+                minWindow: 5 minutes,
                 maxWindow: 8 hours,
                 minFeeBpsPerHour: 2,
+                minKeptBps: 1,
                 maxHoldsPerTrader: 4
             })
         );
         desk.setOpeningPaused(true);
-        // WHSK, WETH, WBTC: 30-minute average, 3% to open, 9% to cash out
-        desk.setMarket(0xB210D2120d57b758EE163cFfb43e73728c471Cf1, 0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC, true, 1800, 300, 900);
-        desk.setMarket(0xefd4bC9afD210517803f293ABABd701CaeeCdfd0, 0xb92b79ed6b370D5cFee2E14B1D0983C258304C16, true, 1800, 300, 900);
-        desk.setMarket(0x6119CA49a79f5825C8B345F8d7aC36B272565b14, 0xd9EA2cE468957Ba49cCC38C4758Ed6ecD561449A, true, 1800, 300, 900);
+        // WHSK, WETH, WBTC. The pools remember 240 prices, 8 minutes at one a block, so the average is over 7 minutes:
+        // 2% around it to open, 5% below it at most when the agent cashes out
+        desk.setMarket(0xB210D2120d57b758EE163cFfb43e73728c471Cf1, true, 420, 200, 500);
+        desk.setMarket(0xefd4bC9afD210517803f293ABABd701CaeeCdfd0, true, 420, 200, 500);
+        desk.setMarket(0x6119CA49a79f5825C8B345F8d7aC36B272565b14, true, 420, 200, 500);
         vm.stopBroadcast();
     }
 }

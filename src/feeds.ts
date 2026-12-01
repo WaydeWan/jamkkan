@@ -4,6 +4,11 @@ import type { Asset } from './config.ts';
 
 type Exchange = 'binance' | 'gate' | 'hashkey' | 'kucoin' | 'mexc';
 export interface Reference { mid: number; sources: number; spreadBps: number; at: number }
+/** Where the agent gets exchange prices and volatility; tests bring their own. */
+export interface Feeds {
+  references(): Promise<Record<Asset, Reference | null>>;
+  vols(): Promise<Record<Asset, number | null>>;
+}
 
 const URLS: Record<Exchange, (s: string) => string> = {
   binance: s => `https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=${s}`,
@@ -77,3 +82,5 @@ export async function readVols(): Promise<Record<Asset, number | null>> {
   }));
   return Object.fromEntries(rows) as Record<Asset, number | null>;
 }
+
+export const liveFeeds: Feeds = { references: readReferences, vols: readVols };

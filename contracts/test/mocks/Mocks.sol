@@ -45,8 +45,26 @@ contract MockToken {
     }
 }
 
+/// @notice Names the pool of a pair, like HSKSwap's factory.
+contract MockFactory {
+    mapping(address => mapping(address => mapping(uint24 => address))) public getPool;
+
+    function set(address a, address b, uint24 fee, address pool) external {
+        getPool[a][b][fee] = pool;
+        getPool[b][a][fee] = pool;
+    }
+}
+
 interface ICallback {
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external;
+}
+
+interface IIntruder {
+    function poke(address desk) external;
+}
+
+interface IReenter {
+    function withdrawPurse(uint128 amount) external;
 }
 
 /// @notice Constant-product pool with a 0.3% fee behind the Uniswap V3 pool interface.
@@ -57,8 +75,15 @@ contract MockPool {
     uint256 public r1;
     int24 public spotTick;
     int24 public averageTick;
+    int24 public tickPerSwap;
+    uint16 public slots = 1000;
     bool public cheat;
+    bool public twice;
     bool public reenter;
+    uint256 public greed;
+    uint256 public short;
+    bool public tooOld;
+    address public middle;
 
     constructor(address t0, address t1) {
         token0 = t0;
@@ -75,12 +100,48 @@ contract MockPool {
         averageTick = average;
     }
 
+    /// @notice Every swap moves the price up by this many ticks.
+    function setTickPerSwap(int24 ticks) external {
+        tickPerSwap = ticks;
+    }
+
+    function setSlots(uint16 n) external {
+        slots = n;
+    }
+
+    /// @notice The prices the average needs are no longer remembered.
+    function setTooOld(bool on) external {
+        tooOld = on;
+    }
+
+    /// @notice Gives the tokens away and never asks for payment.
     function setCheat(bool on) external {
         cheat = on;
     }
 
+    /// @notice Asks for payment twice.
+    function setTwice(bool on) external {
+        twice = on;
+    }
+
+    /// @notice Calls another function of its customer while the swap runs.
     function setReenter(bool on) external {
         reenter = on;
+    }
+
+    /// @notice Lets a third contract act while the swap runs.
+    function setMiddle(address who) external {
+        middle = who;
+    }
+
+    /// @notice Asks for this much more than the order.
+    function setGreed(uint256 extra) external {
+        greed = extra;
+    }
+
+    /// @notice Delivers this much less than it reports.
+    function setShort(uint256 missing) external {
+        short = missing;
     }
 
     /// @notice Moves the price by `bps` of token0's price in token1.
@@ -89,10 +150,11 @@ contract MockPool {
     }
 
     function slot0() external view returns (uint160, int24, uint16, uint16, uint16, uint8, bool) {
-        return (0, spotTick, 0, 1, 1, 0, true);
+        return (0, spotTick, 0, slots, slots, 0, true);
     }
 
     function observe(uint32[] calldata ago) external view returns (int56[] memory ticks, uint160[] memory seconds_) {
+        require(!tooOld, "OLD");
         ticks = new int56[](ago.length);
         seconds_ = new uint160[](ago.length);
         int56 base = 1_000_000_000;
@@ -117,14 +179,18 @@ contract MockPool {
             amountIn = net * 1000 / 997 + 1;
         }
         (address tokenIn, address tokenOut) = zeroForOne ? (token0, token1) : (token1, token0);
-        MockToken(tokenOut).transfer(recipient, amountOut);
+        MockToken(tokenOut).transfer(recipient, amountOut - short);
         (amount0, amount1) = zeroForOne ? (int256(amountIn), -int256(amountOut)) : (-int256(amountOut), int256(amountIn));
-        if (reenter) ICallback(msg.sender).uniswapV3SwapCallback(amount0, amount1, data);
+        if (reenter) IReenter(msg.sender).withdrawPurse(0);
+        if (middle != address(0)) IIntruder(middle).poke(msg.sender);
         if (!cheat) {
             uint256 before = MockToken(tokenIn).balanceOf(address(this));
-            ICallback(msg.sender).uniswapV3SwapCallback(amount0, amount1, data);
+            (int256 ask0, int256 ask1) = zeroForOne ? (amount0 + int256(greed), amount1) : (amount0, amount1 + int256(greed));
+            ICallback(msg.sender).uniswapV3SwapCallback(ask0, ask1, data);
+            if (twice) ICallback(msg.sender).uniswapV3SwapCallback(ask0, ask1, data);
             require(MockToken(tokenIn).balanceOf(address(this)) >= before + amountIn, "unpaid");
         }
+        spotTick += tickPerSwap;
         if (zeroForOne) {
             r0 += amountIn;
             r1 -= amountOut;

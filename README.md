@@ -32,7 +32,7 @@ The average looks small until you sleep. The tail does not.
 When the agent finds a trade, **the swap happens at once, with somebody else's money**. A writer's desk contract swaps on HSKSwap and keeps the tokens with your name on them, at exactly that price, for up to eight hours. You get a question on your phone.
 
 - **Yes**: one signature, no gas. You pay the held price and receive the held tokens, whatever the market did meanwhile.
-- **No**: you pay the asking fee for the minutes used.
+- **No**: you pay the asking fee for the minutes used. If the hold is ahead, its gain is still yours: the agent cashes it out.
 - **Silence**: you pay the asking fee, and nothing else can happen to you. If the price moved your way, the agent trades the held tokens back, the desk gets its price, and the difference lands in your purse. That needs none of your money.
 
 A hold is a right, never a duty. The most any question can cost is written on the card before you answer: about 0.1 to 0.2 USDT for a 100 USDT order held for two hours.
@@ -84,10 +84,10 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo          # private fork of HSK Chain mainnet, http://127.0.0.1:8801
 npm run watch         # read only, on mainnet: what would the agent do right now?
-npm test              # 14 unit tests
-JAMKKAN_FORK=1 npm test    # plus 6 end-to-end tests on a fork
-cd contracts && forge test                                             # 50 unit, fuzz and invariant tests
-HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 7 tests on real pools and Permit2
+npm test              # 15 unit tests
+JAMKKAN_FORK=1 npm test    # plus 16 end-to-end tests on a fork
+cd contracts && forge test                                             # 71 unit, fuzz and invariant tests
+HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 12 tests on real pools and Permit2
 ```
 
 Set `OPENAI_API_KEY` for the language model. Without a key the page uses built-in wording and simple commands, everything else is the same.
@@ -109,14 +109,14 @@ The contract is not deployed on mainnet yet. Nothing in this repository sends a 
 | monitor markets, analyse on-chain data | three HSKSwap pools against five exchanges every few seconds, order-size quotes with fee and impact |
 | identify signals, spot spreads in real time | pool against the exchange median, with the waiting cost of that market |
 | execute orders autonomously | the desk swaps on HSKSwap the moment the agent decides; cash-outs run without the person |
-| strict risk controls and stop-loss | the loss of every idea is capped by construction at a fee known in advance, with limits per question, per day and per size in the contract |
+| strict risk controls and stop-loss | the loss of every idea is capped by construction at a fee known in advance, with limits per question, per day and per size in the contract; only orders at least as good as the exchanges are held |
 | conversational interface for positions and P&L | chat in three languages with live numbers |
 | adjust size, frequency, risk appetite, assets | settings drafted in chat, applied by the person |
 
 ## Repository
 
 ```
-contracts/  HoldDesk.sol, 57 tests
+contracts/  HoldDesk.sol, 83 tests
 src/        agent, pricing, private fork, language model, server (TypeScript, viem only)
 web/        the page, three languages
 research/   the studies behind the numbers (Python standard library)
@@ -128,7 +128,7 @@ docs/       ARCHITECTURE, SECURITY, RESEARCH, SUBMISSION
 - One writer per desk in this version. Anyone can deploy a desk and quote; a market of several desks is the next step.
 - The fee rule was tuned on up to seven usable months of one venue. It is not a promise.
 - The desk owner carries price risk on what people let go, and needs inventory for sell holds.
-- The quoting key can misprice within the on-chain guards (average-price band, size and exposure limits), see [docs/SECURITY.md](docs/SECURITY.md).
-- Not audited.
+- The quoting key can misprice within the on-chain guards (average-price band, size, exposure and daily limits), see [docs/SECURITY.md](docs/SECURITY.md).
+- Not audited. An independent review of the first version found ten problems, two of them severe. They are fixed, described in [docs/SECURITY.md](docs/SECURITY.md#what-a-review-found-in-the-first-version), and the attacks are tests now.
 
 By [WaydeWan](https://github.com/WaydeWan). The market data set and the exchange readers come from our other entry, [Nunchi](https://github.com/WaydeWan/HSK-Agent). MIT licence.

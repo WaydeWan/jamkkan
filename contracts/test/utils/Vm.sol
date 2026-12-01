@@ -11,12 +11,16 @@ interface Vm {
     function addr(uint256 privateKey) external pure returns (address);
     function sign(uint256 privateKey, bytes32 digest) external pure returns (uint8 v, bytes32 r, bytes32 s);
     function expectRevert(bytes4 selector) external;
+    function expectRevert(bytes calldata message) external;
     function expectRevert() external;
     function store(address target, bytes32 slot, bytes32 value) external;
     function load(address target, bytes32 slot) external view returns (bytes32);
     function envOr(string calldata name, string calldata defaultValue) external returns (string memory);
     function createSelectFork(string calldata rpcUrl) external returns (uint256);
     function createSelectFork(string calldata rpcUrl, uint256 blockNumber) external returns (uint256);
+    function skip(bool on) external;
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256 id) external returns (bool);
     function assume(bool condition) external pure;
     function label(address account, string calldata name) external;
 }

@@ -41,7 +41,7 @@ const fork = await startFork({ port: Number(flag('anvil') ?? 8745) });
 const engine = new Engine(fork);
 const llm = loadLlm();
 let lang: Lang = 'en';
-if (llm) engine.writer = cardWriter(llm, () => lang, () => engine.cards.filter(c => c.closedAt !== undefined).slice(-4).map(c => `${c.side} ${c.asset}: ${c.status}`));
+if (llm) engine.writer = cardWriter(llm, () => lang);
 const chat = new Chat(engine, llm);
 engine.paused = process.argv.includes('--paused');
 await serve(engine, chat, { port, onLang: l => { if (l === 'en' || l === 'ko' || l === 'zh') lang = l; } });

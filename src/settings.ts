@@ -45,7 +45,7 @@ export function applySettings(current: Settings, change: Record<string, unknown>
         if (value !== 'both' && value !== 'buy' && value !== 'sell') throw new Error('sides must be both, buy or sell');
         next.sides = value;
         break;
-      case 'sizeUsdt': next.sizeUsdt = number(value, 10, 1000, 'sizeUsdt'); break;
+      case 'sizeUsdt': next.sizeUsdt = number(value, 10, 500, 'sizeUsdt'); break; // 500 is what the person let the agent hold
       case 'minEdgeBps': next.minEdgeBps = number(value, 5, 500, 'minEdgeBps'); break;
       case 'questionsPerDay': next.questionsPerDay = Math.round(number(value, 0, 48, 'questionsPerDay')); break;
       case 'feeBudgetPerDay': next.feeBudgetPerDay = number(value, 0, 20, 'feeBudgetPerDay'); break;

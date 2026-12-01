@@ -40,7 +40,7 @@ contract Handler is Fixture {
         calls++;
         HoldDesk.Quote memory q = _quote(buy, buy ? uint128(bound(amount, 5e6, 600e6)) : uint128(bound(amount, 0.002e18, 0.2e18)));
         q.trader = who % 2 == 0 ? trader : other;
-        q.window = uint32(bound(window, 60, 8 hours));
+        q.window = uint32(bound(window, 5 minutes, 8 hours));
         q.fee = uint96(bound(fee, 0.05e6, 3e6));
         bytes memory sig = _signed(q);
         vm.prank(agent);
@@ -78,6 +78,12 @@ contract Handler is Fixture {
 
     function cashOut(uint256 id) external {
         id = bound(id, 1, desk.holdCount() + 1);
+        // the newest live hold at or below this one
+        for (uint256 i; i < 12 && id > 1; i++) {
+            HoldDesk.Hold memory x = _hold(id);
+            if (x.status == HoldDesk.Status.Open && block.timestamp <= x.expiry) break;
+            id--;
+        }
         uint256 before = usdt.balanceOf(address(desk)) * 1;
         HoldDesk.Hold memory h = _hold(id);
         uint256 wethBefore = weth.balanceOf(address(desk));

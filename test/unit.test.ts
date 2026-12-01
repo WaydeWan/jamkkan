@@ -6,7 +6,8 @@ import { canonical, factsHash, quoteTypedData, takeTypedData } from '../src/chai
 import { ASSETS, MARKETS, PERMIT2, SIDES, USDT } from '../src/config.ts';
 import { hourlyVol, parseTicker, reference } from '../src/feeds.ts';
 import { SEOUL, awakeDelay, expectedDelay, localMinutes, quietIn, quietLeft } from '../src/person.ts';
-import { MIN_SHARE, decide, feeRate, priceHold, stats, waitCost, windowFor } from '../src/pricing.ts';
+import { cardWriter } from '../src/llm.ts';
+import { KEPT_BPS, MIN_SHARE, decide, feeRate, priceHold, stats, waitCost, windowFor } from '../src/pricing.ts';
 import { DEFAULTS, applySettings } from '../src/settings.ts';
 
 const at = (iso: string) => Date.parse(iso);
@@ -80,13 +81,18 @@ test('the fee grows with time and volatility and never falls under the floor', (
   assert.ok(wild.feeUsdt > calm.feeUsdt * 2);
   assert.ok(priceHold('WETH', 'buy', 100, 120, 100, 10).feeUsdt > calm.feeUsdt);
   for (const a of ASSETS) for (const s of SIDES) assert.ok(feeRate(a, s, 100, null) >= stats.floorBpsPerHour);
-  assert.ok(Math.abs(calm.minFeeUsdt - Math.max(0.01, calm.feeUsdt * MIN_SHARE)) < 1e-12);
+  const long = priceHold('WETH', 'buy', 500, 480, 100, null);
+  assert.ok(Math.abs(long.minFeeUsdt - long.feeUsdt * MIN_SHARE) < 1e-12, 'a tenth of a long hold is kept');
+  const short = priceHold('WHSK', 'buy', 500, 30, 100, null);
+  assert.ok(Math.abs(short.minFeeUsdt - 500 * KEPT_BPS / 1e4) < 1e-12, 'never less than the contract keeps');
+  assert.ok(short.minFeeUsdt > 500 / 1e4 && short.minFeeUsdt <= short.feeUsdt);
+  assert.equal(priceHold('WHSK', 'buy', 10, 30, 100, null).minFeeUsdt, 0.01, 'a cent at least');
 });
 
-test('an order worse than the exchange pays the difference, so it is no free option', () => {
-  const good = priceHold('WETH', 'buy', 100, 60, 100, null);
-  const bad = priceHold('WETH', 'buy', 100, 60, -150, null);
-  assert.ok(bad.feeBps >= 150 + good.feeBps);
+test('an order worse than the exchange has no price, so it is no free option', () => {
+  assert.throws(() => priceHold('WETH', 'buy', 100, 60, -0.01, null), RangeError);
+  const thin = priceHold('WETH', 'buy', 100, 60, 0, null);
+  assert.ok(thin.feeBps > priceHold('WETH', 'buy', 100, 60, 100, null).feeBps * 1.5, 'hardly better costs more');
 });
 
 test('windows cover about twice the expected answer', () => {
@@ -110,6 +116,35 @@ test('hold, just ask, or leave it', () => {
   assert.equal(waitCost('WETH', 'sell', 200)!.horizonMin, 240);
 });
 
+// ---------------------------------------------------------------- the model
+
+test('a veto of the model counts only when the numbers say so', async () => {
+  const real = globalThis.fetch;
+  let veto = 'none';
+  let asked: any;
+  globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
+    asked = JSON.parse(init.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ veto, headline: 'h', note: 'n' }) } }] }));
+  }) as never;
+  try {
+    const w = cardWriter({ key: 'k', model: 'm', url: 'https://example.invalid' }, () => 'en');
+    const card = { asset: 'WETH', side: 'buy', sizeUsdt: 100, price: 1, exchange: 1, edgeBps: 100, windowMin: 60,
+      decision: { choice: 'hold', expectedMin: 30, wait: null, expectedFeeBps: 2 } } as never;
+    const run = (repeated: boolean, sources: number, spreadBps: number) => w.write({
+      candidate: card, settings: DEFAULTS, repeated, market: [{ asset: 'WETH', ref: { mid: 1, sources, spreadBps, at: 0 } }] as never });
+    for (const [v, repeated, sources, spread, ask] of [
+      ['none', false, 3, 5, true], ['repeat', false, 3, 5, true], ['repeat', true, 3, 5, false],
+      ['exchanges-disagree', false, 3, 5, true], ['exchanges-disagree', false, 3, 41, false], ['thin-reference', false, 3, 5, true], ['thin-reference', false, 1, 5, false],
+    ] as const) {
+      veto = v;
+      assert.equal((await run(repeated, sources, spread))!.ask, ask, `${v} ${repeated} ${sources} ${spread}`);
+    }
+    assert.equal(JSON.parse(asked.messages[1].content).lastTwoAnswersWereNoToThis, false);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 // ---------------------------------------------------------------- settings
 
 test('settings are checked and unknown keys refused', () => {
@@ -118,7 +153,7 @@ test('settings are checked and unknown keys refused', () => {
   assert.equal(s.questionsPerDay, 5);
   assert.equal(s.clock.quietFrom, 60);
   assert.equal(DEFAULTS.clock.quietFrom, 0, 'the old settings are untouched');
-  for (const bad of [{ assets: [] }, { assets: ['DOGE'] }, { sizeUsdt: 5 }, { sizeUsdt: NaN }, { maxWindowMin: 45 }, { autoCashOut: 'yes' }, { sides: 'long' }, { agentKey: 'x' }, { feeBudgetPerDay: -1 }]) {
+  for (const bad of [{ assets: [] }, { assets: ['DOGE'] }, { sizeUsdt: 5 }, { sizeUsdt: 501 }, { sizeUsdt: NaN }, { maxWindowMin: 45 }, { autoCashOut: 'yes' }, { sides: 'long' }, { agentKey: 'x' }, { feeBudgetPerDay: -1 }]) {
     assert.throws(() => applySettings(DEFAULTS, bad as never), JSON.stringify(bad));
   }
 });

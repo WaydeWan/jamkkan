@@ -58,7 +58,7 @@ function openCard(c) {
         <dt>${t('exch')}</dt><dd>${price(c.asset, S.market.find(m => m.asset === c.asset)?.ref?.mid)}</dd>
         ${held ? `<dt>${t('fee')}</dt><dd><span data-fee="${c.id}">${num(c.feeNow ?? c.minFee, 3)}</span> · ${t('feeMax', { x: num(c.fee, 2) })}</dd>` : ''}
       </dl>
-      <div class="buttons"><button data-no="${c.id}" ${busy ? 'disabled' : ''}>${t('no')}</button><button class="yes" data-yes="${c.id}" ${busy ? 'disabled' : ''}>${t('yes')}</button></div>
+      <div class="buttons"><button data-no="${c.id}" ${busy ? 'disabled' : ''}>${held && (c.gainNow ?? 0) >= 0.02 ? t('noGain', { g: num(c.gainNow) }) : t('no')}</button><button class="yes" data-yes="${c.id}" ${busy ? 'disabled' : ''}>${t('yes')}</button></div>
       <div class="fine">${held ? t('noSay', { x: num(c.fee, 2) }) : t('noHold')}</div>
     </div></article>`;
 }
@@ -68,7 +68,7 @@ function closedCard(c) {
   const f = num(c.feePaid, 3);
   const text = c.status === 'taken'
     ? (Math.abs(c.savedUsdt ?? 0) >= 0.01 ? t('takenText', { m, price: price(c.asset, c.price), now: price(c.asset, c.poolPriceThen), s: num(c.savedUsdt), f }) : t('takenSame', { m, price: price(c.asset, c.price), f }))
-    : c.status === 'cashedOut' ? t('cashText', { g: num(c.gain), f })
+    : c.status === 'cashedOut' ? t(c.answerMin === undefined ? 'cashText' : 'noCashText', { m, g: num(c.gain), f })
     : c.status === 'declined' ? t('declText')
     : c.answerMin === undefined ? t('ranText', { f }) : t('noText', { m, f });
   return `<div class="closed"><div class="r"><b>#${c.id} ${t(c.side)} ${c.asset}</b><span class="tag ${c.status}">${t(c.status)}</span></div><p>${text}</p></div>`;
@@ -80,7 +80,7 @@ function cards() {
   const markup = (open.length ? open.map(openCard).join('') : `<div class="empty"><b>${t('waiting')}</b>${t('waitingSub')}</div>`) + closed.map(closedCard).join('');
   // the strip and the clock move every second; everything else only when it changes
   const el = $('cards');
-  const key = JSON.stringify([lang, open.map(c => [c.id, c.status, c.holdId, c.price, c.nowPrice?.toFixed(6), c.headline, sending.has(c.id), c.fee, S.market.find(m => m.asset === c.asset)?.ref?.mid]), closed.map(c => [c.id, c.status])]);
+  const key = JSON.stringify([lang, open.map(c => [c.id, c.status, c.holdId, c.price, c.nowPrice?.toFixed(6), c.headline, sending.has(c.id), c.fee, (c.gainNow ?? 0) >= 0.02 && c.gainNow.toFixed(2), S.market.find(m => m.asset === c.asset)?.ref?.mid]), closed.map(c => [c.id, c.status])]);
   if (el.dataset.key !== key) { el.dataset.key = key; const top = el.scrollTop; el.innerHTML = markup; el.scrollTop = top; }
 }
 
@@ -182,9 +182,9 @@ function results() {
     <p><b class="${s.net >= 0 ? 'up' : 'down'}">${t('net', { n: (s.net >= 0 ? '+' : '') + num(s.net) })}</b> · ${list ? t('pos', { list }) : t('posNone')}</p>`);
 }
 
-const KINDS = ['agent-take', 'agent-forge', 'agent-purse', 'quoter-withdraw', 'owner-grab', 'stranger-letgo'];
+const KINDS = ['agent-take', 'agent-forge', 'agent-purse', 'quoter-withdraw', 'owner-grab', 'owner-pool', 'stranger-letgo'];
 function breakIt() {
-  html($('attacks'), KINDS.map((k, i) => `<button class="atk ${attacks[k] ? 'done' : ''}" data-attack="${k}">${t(`atk${i + 1}`)}<span>${attacks[k] ? (attacks[k].result ? t('refused', { r: attacks[k].result }) : t('worked')) : t('tryIt')}</span></button>`).join(''));
+  html($('attacks'), KINDS.map(k => `<button class="atk ${attacks[k] ? 'done' : ''}" data-attack="${k}">${t('atk-' + k)}<span>${attacks[k] ? (attacks[k].result ? t('refused', { r: attacks[k].result }) : t('worked')) : t('tryIt')}</span></button>`).join(''));
 }
 
 function sim() {
@@ -224,9 +224,12 @@ function render() {
   statics(); cards(); market(); chart(); notes(); money(); results(); breakIt(); sim(); chat(); tickCards();
 }
 
-async function signDialog(card) {
+async function signDialog(id) {
   const dlg = $('sign');
-  const { typedData } = await post('/api/preview', { card: card.id });
+  sending.add(id); cards();
+  let out;
+  try { out = await post('/api/preview', { card: id }); } finally { sending.delete(id); render(); }
+  const { card, typedData } = out;
   const m = typedData.message;
   dlg.innerHTML = `<div class="dlg"><h3>${t('signT')}</h3><p>${t('signP')}</p><p><b style="color:var(--ink)">${t('decode', { pay: qty(card.payToken, card.pay), get: qty(card.receiveToken, card.receive), id: card.holdId })}</b></p>
     <pre>${esc(`PermitWitnessTransferFrom (Permit2, HSK Chain ${typedData.domain.chainId})\n  token      ${m.permitted.token}\n  amount     ${m.permitted.amount}\n  spender    ${m.spender}  (the desk)\n  deadline   ${m.deadline}\n  witness    Take { holdId ${m.witness.holdId}, tokenOut ${m.witness.tokenOut}, amountOut ${m.witness.amountOut} }`)}</pre>
@@ -246,10 +249,8 @@ document.addEventListener('click', async e => {
   try {
     if (d.lang) { lang = d.lang; localStorage.setItem('lang', lang); post('/api/lang', { lang }); render(); }
     else if (d.no) await answer(Number(d.no), 'no');
-    else if (d.yes) {
-      const card = S.cards.find(c => c.id === Number(d.yes));
-      if (card.holdId === null) await answer(card.id, 'yes'); else await signDialog(card);
-    } else if (d.sign) { $('sign').close(); await answer(Number(d.sign), 'yes'); }
+    else if (d.yes) await signDialog(Number(d.yes));
+    else if (d.sign) { $('sign').close(); await answer(Number(d.sign), 'yes'); }
     else if ('close' in d) $('sign').close();
     else if (d.pick) { picked = d.pick; chart(); }
     else if (d.attack) { b.disabled = true; attacks[d.attack] = await post('/api/demo', { action: 'attack', kind: d.attack }); b.disabled = false; breakIt(); }

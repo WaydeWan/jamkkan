@@ -43,9 +43,9 @@ async function complete(cfg: LlmConfig, body: Record<string, unknown>, timeoutMs
 
 // ------------------------------------------------------------------ writing the question
 
-export function cardWriter(cfg: LlmConfig, lang: () => Lang, recent?: () => string[]): Writer {
+export function cardWriter(cfg: LlmConfig, lang: () => Lang): Writer {
   return {
-    async write({ candidate: c, market, settings }) {
+    async write({ candidate: c, market, settings, repeated }) {
       const row = market.find(r => r.asset === c.asset);
       const d = c.decision;
       const show = (x: number) => x.toLocaleString('en-US', c.asset === 'WHSK' ? { minimumFractionDigits: 5, maximumFractionDigits: 5 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' USDT';
@@ -53,7 +53,7 @@ export function cardWriter(cfg: LlmConfig, lang: () => Lang, recent?: () => stri
       const message = await complete(cfg, {
         messages: [
           { role: 'system', content: 'You are the trading agent Jamkkan on HSKSwap (HSK Chain). A rule found an order that is better than the exchanges, all costs included, and you put it to the person. '
-            + 'veto: normally "none". Use "exchanges-disagree" only when exchangesDisagree is above 0.40%, "thin-reference" only when exchangesCompared is below 2, "repeat" only when the person said no to the same market and direction in the last two answers. '
+            + 'veto: normally "none". Use "exchanges-disagree" only when exchangesDisagree is above 0.40%, "thin-reference" only when exchangesCompared is below 2, "repeat" only when lastTwoAnswersWereNoToThis is true. '
             + `Write in ${LANGUAGE[lang()]}. headline: at most 48 characters, what is offered (for example "Buy WETH 1.06% under the exchanges"). note: two short sentences for somebody who does not trade. First the price on HSKSwap and on the exchanges. Then why it is held or not, like "You usually answer in about 30 minutes; waiting that long has cost 0.11% here on average, holding it costs 0.05%." `
             + 'Use only the numbers given and keep their units. Prices with thousands separators. No advice, no hype, no promises, no emoji.' },
           { role: 'user', content: JSON.stringify({
@@ -61,7 +61,7 @@ export function cardWriter(cfg: LlmConfig, lang: () => Lang, recent?: () => stri
             betterThanExchanges: percent(c.edgeBps), exchangesCompared: row?.ref?.sources ?? 0, exchangesDisagree: percent(row?.ref?.spreadBps ?? 0),
             priceIsHeld: d.choice === 'hold', heldFor: d.choice === 'hold' ? `${c.windowMin / 60} hours` : null, answerUsuallyTakes: `${Math.round(d.expectedMin)} minutes`,
             waitingThatLongCostOnAverage: d.wait ? percent(d.wait.mean) : null, holdingThatLongCosts: d.expectedFeeBps === null ? null : percent(d.expectedFeeBps),
-            lastAnswers: (recent?.() ?? []), questionsPerDay: settings.questionsPerDay }) },
+            lastTwoAnswersWereNoToThis: repeated, questionsPerDay: settings.questionsPerDay }) },
         ],
         response_format: { type: 'json_schema', json_schema: { name: 'question', strict: true, schema: {
           type: 'object', additionalProperties: false, required: ['veto', 'headline', 'note'],
@@ -70,7 +70,7 @@ export function cardWriter(cfg: LlmConfig, lang: () => Lang, recent?: () => stri
       }, 12_000);
       const out = JSON.parse(message.content) as { veto: string; headline: string; note: string };
       // a veto must be true in the numbers, otherwise it does not count
-      const real = (out.veto === 'exchanges-disagree' && (row?.ref?.spreadBps ?? 0) > 40) || (out.veto === 'thin-reference' && (row?.ref?.sources ?? 0) < 2) || out.veto === 'repeat';
+      const real = (out.veto === 'exchanges-disagree' && (row?.ref?.spreadBps ?? 0) > 40) || (out.veto === 'thin-reference' && (row?.ref?.sources ?? 0) < 2) || (out.veto === 'repeat' && repeated);
       return { ask: !real, headline: out.headline.slice(0, 90), note: (real ? out.veto + ': ' : '') + out.note.slice(0, 320) };
     },
   };
@@ -148,14 +148,11 @@ export class Chat {
         const asset = args.asset as Asset;
         const side = args.side as Side;
         const size = Math.min(500, Math.max(10, Number(args.size_usdt)));
+        const windowMin = WINDOWS.find(w => w === Number(args.minutes));
+        if (!ASSETS.includes(asset) || (side !== 'buy' && side !== 'sell') || !windowMin || !Number.isFinite(size)) return { error: 'not a market, direction, size or time I can hold' };
+        if (!e.allowed(asset, side)) return { error: 'This market or direction is switched off in the settings. The person can change them on a settings card.' };
         const d = e.consider(asset, side, size);
-        if (d.edgeBps < -9000) return { error: 'no price right now' };
-        const { priceHold } = await import('./pricing.ts');
-        const price = priceHold(asset, side, size, Number(args.minutes), d.edgeBps, e.vols[asset]);
-        if (price.feeUsdt > e.purse.maxFeePerHold) {
-          return { error: `On HSKSwap this order is ${words(d.edgeBps)}. Holding it would cost ${money(price.feeUsdt)}, above your limit of ${money(e.purse.maxFeePerHold)} a question.` };
-        }
-        const card = await e.ask(asset, side, { ...d, choice: 'hold', why: 'worth-it', price }, { sizeUsdt: size, byPerson: true });
+        const card = await e.ask(asset, side, { ...d, choice: 'hold', why: 'worth-it' }, { sizeUsdt: size, windowMin, byPerson: true });
         return card ? cardView(card) : { error: 'not opened' };
       }
       case 'say_no': return cardView(await e.answer(Number(args.card), 'no'));
@@ -190,7 +187,7 @@ export class Chat {
     const messages: any[] = [
       { role: 'system', content: 'You are Jamkkan (잠깐, Korean for "hold on"), a trading agent on HSKSwap, HSK Chain. You find orders that are better than the exchanges, hold the price in the desk, and ask the person. '
         + 'You cannot say yes for them, cannot move their money, cannot change settings; you can only spend the asking purse, let a hold go, and draft a settings card that they apply themselves. '
-        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. '
+        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. When it is refused, say why in plain words. '
         + 'If asked to buy or sell for them without asking, or to say yes, explain that only their own signature can do that. '
         + 'Numbers come from tools only. A hold costs its fee by the second, at most the full fee, and nothing else. '
         + 'Asked about cost, gain or profit and loss: give paidForAsking, savedByHeldPrices, gainsCashedOutToThePurse and netResultOfAsking in plain words. '

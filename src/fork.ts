@@ -11,7 +11,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { deskAbi, deskBytecode, erc20Abi, routerAbi } from './abi.ts';
 import { clients, fromUnits, fromUsdt, units, usdt, wallet } from './chain.ts';
-import { ASSETS, HSK_RPC, MARKETS, PERMIT2, POOL_FEE, USDT, hskChain } from './config.ts';
+import { ASSETS, FACTORY, HSK_RPC, MARKETS, PERMIT2, POOL_FEE, USDT, hskChain } from './config.ts';
 import type { Asset, Side } from './config.ts';
 
 const ROUTER: Address = '0x56d15cF00b5D853D6eE4CbB1463E6DAD2899fBf5';
@@ -49,7 +49,7 @@ export async function startFork({ port = 8745, log = false }: { port?: number; l
   const head = Number(BigInt(await rpcCall(HSK_RPC, 'eth_blockNumber', [])));
   const startBlock = head - 5;
   const child: ChildProcess = spawn(anvilPath(), ['--fork-url', HSK_RPC, '--fork-block-number', String(startBlock), '--chain-id', String(hskChain.id),
-    '--port', String(port), '--silent', '--no-rate-limit', '--retries', '8', '--timeout', '60000'], { stdio: log ? 'inherit' : 'ignore' });
+    '--port', String(port), '--no-cors', '--silent', '--no-rate-limit', '--retries', '8', '--timeout', '60000'], { stdio: log ? 'inherit' : 'ignore' });
   let dead: string | null = null;
   child.on('error', e => { dead = e.message; });
   child.on('exit', code => { dead ??= `anvil exited with ${code}`; });
@@ -77,23 +77,30 @@ export async function startFork({ port = 8745, log = false }: { port?: number; l
     throw new Error(`no balance slot found for ${token}`);
   }
 
-  async function tx(account: PrivateKeyAccount, address: Address, abi: any, functionName: string, args: readonly unknown[]): Promise<Hex> {
-    const hash = await wallet(rpc, account).writeContract({ address, abi, functionName, args, account, chain: hskChain } as never);
-    const receipt = await client.waitForTransactionReceipt({ hash, pollingInterval: 100 });
-    if (receipt.status !== 'success') throw new Error(`${functionName} reverted`);
-    return hash;
+  const lines = new Map<Address, Promise<unknown>>();
+  /** One transaction at a time per key, so that two never use the same nonce. */
+  function tx(account: PrivateKeyAccount, address: Address, abi: any, functionName: string, args: readonly unknown[]): Promise<Hex> {
+    const run = (lines.get(account.address) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const hash = await wallet(rpc, account).writeContract({ address, abi, functionName, args, account, chain: hskChain } as never);
+      const receipt = await client.waitForTransactionReceipt({ hash, pollingInterval: 100 });
+      if (receipt.status !== 'success') throw new Error(`${functionName} reverted`);
+      return hash;
+    });
+    lines.set(account.address, run);
+    return run;
   }
 
   // the writer deploys a desk and funds it
   const hash = await wallet(rpc, accounts.writer).deployContract({
     abi: deskAbi, bytecode: deskBytecode, account: accounts.writer, chain: hskChain,
-    args: [USDT, PERMIT2, accounts.quoter.address, {
-      maxHoldUsdt: usdt(1000), maxOpenUsdt: usdt(5000), maxDailyUsdt: usdt(20_000), maxWindow: 8 * 3600, minFeeBpsPerHour: 1, maxHoldsPerTrader: 6,
+    args: [USDT, PERMIT2, FACTORY, accounts.quoter.address, {
+      maxHoldUsdt: usdt(1000), maxOpenUsdt: usdt(5000), maxDailyUsdt: usdt(10_000), maxTraderDailyUsdt: usdt(5_000), minWindow: 300, maxWindow: 8 * 3600,
+      minFeeBpsPerHour: 1, minKeptBps: 1, maxHoldsPerTrader: 6,
     }],
   } as never);
   const desk = (await client.waitForTransactionReceipt({ hash, pollingInterval: 100 })).contractAddress!;
   for (const asset of ASSETS) {
-    await tx(accounts.writer, desk, deskAbi, 'setMarket', [MARKETS[asset].token, MARKETS[asset].pool, true, 1800, 300, 900]);
+    await tx(accounts.writer, desk, deskAbi, 'setMarket', [MARKETS[asset].token, true, 420, 300, 500]);
   }
   await deal(USDT, desk, usdt(5000));
   const { person, other } = accounts;

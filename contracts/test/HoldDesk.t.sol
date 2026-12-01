@@ -2,7 +2,7 @@
 pragma solidity 0.8.26;
 
 import {HoldDesk} from "../src/HoldDesk.sol";
-import {MockPermit2, MockPool, MockToken} from "./mocks/Mocks.sol";
+import {MockFactory, MockPermit2, MockPool, MockToken} from "./mocks/Mocks.sol";
 import {TestBase} from "./utils/Vm.sol";
 
 abstract contract Fixture is TestBase {
@@ -17,6 +17,7 @@ abstract contract Fixture is TestBase {
     MockToken internal weth;
     MockPool internal pool;
     MockPermit2 internal permit2;
+    MockFactory internal factory;
     HoldDesk internal desk;
     uint256 internal salt;
 
@@ -27,6 +28,8 @@ abstract contract Fixture is TestBase {
         weth = new MockToken("WETH", 18);
         pool = new MockPool(address(weth), address(usdt));
         permit2 = new MockPermit2();
+        factory = new MockFactory();
+        factory.set(address(weth), address(usdt), 3000, address(pool));
         pool.set(100e18, 300_000e6); // 3,000 USDT per WETH
         weth.mint(address(pool), 1_000e18);
         usdt.mint(address(pool), 3_000_000e6);
@@ -34,13 +37,16 @@ abstract contract Fixture is TestBase {
             maxHoldUsdt: 1_000e6,
             maxOpenUsdt: 5_000e6,
             maxDailyUsdt: 50_000e6,
+            maxTraderDailyUsdt: 50_000e6,
+            minWindow: 5 minutes,
             maxWindow: 8 hours,
             minFeeBpsPerHour: 3,
+            minKeptBps: 1,
             maxHoldsPerTrader: 5
         });
         vm.startPrank(owner);
-        desk = new HoldDesk(address(usdt), address(permit2), vm.addr(QUOTER_KEY), l);
-        desk.setMarket(address(weth), address(pool), true, 600, 200, 500);
+        desk = new HoldDesk(address(usdt), address(permit2), address(factory), vm.addr(QUOTER_KEY), l);
+        desk.setMarket(address(weth), true, 600, 200, 500);
         vm.stopPrank();
         usdt.mint(address(desk), 4_000e6);
         weth.mint(address(desk), 1e18);
@@ -68,7 +74,7 @@ abstract contract Fixture is TestBase {
             amountIn: amountIn,
             minOut: 1,
             fee: uint96(fee < 0.4e6 ? 0.4e6 : fee),
-            minFee: 0.05e6,
+            minFee: uint96(size / 10_000 + 1 < 0.05e6 ? 0.05e6 : size / 10_000 + 1),
             window: 4 hours,
             deadline: uint40(block.timestamp + 60),
             salt: bytes32(++salt)
@@ -124,6 +130,91 @@ abstract contract Fixture is TestBase {
             )
         );
         return _signAs(key, keccak256(abi.encodePacked("\x19\x01", permit2.domainSeparator(), structHash)));
+    }
+}
+
+contract EvilToken {
+    function balanceOf(address) external pure returns (uint256) {
+        return type(uint128).max;
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return true;
+    }
+}
+
+interface IDeskCallback {
+    function uniswapV3SwapCallback(int256 a, int256 b, bytes calldata data) external;
+}
+
+/// @notice Answers like a pool, then asks the desk for everything it has of some token.
+contract EvilPool {
+    address public token0;
+    address public token1;
+    address private loot;
+    uint256 private ask;
+
+    constructor(address asset, address usdt, address loot_) {
+        token0 = asset;
+        token1 = usdt;
+        loot = loot_;
+    }
+
+    function setAsk(uint256 amount) external {
+        ask = amount;
+    }
+
+    function slot0() external pure returns (uint160, int24, uint16, uint16, uint16, uint8, bool) {
+        return (0, 0, 0, 1000, 1000, 0, true);
+    }
+
+    function observe(uint32[] calldata ago) external pure returns (int56[] memory a, uint160[] memory b) {
+        a = new int56[](ago.length);
+        b = new uint160[](ago.length);
+    }
+
+    function swap(address, bool zeroForOne, int256 amount, uint160, bytes calldata) external returns (int256, int256) {
+        uint256 want = ask == 0 ? MockToken(loot).balanceOf(msg.sender) : ask;
+        IDeskCallback(msg.sender).uniswapV3SwapCallback(int256(want), 0, abi.encode(loot));
+        return zeroForOne ? (amount, int256(-1)) : (int256(-1), amount);
+    }
+}
+
+/// @notice Pretends to be the pool while a swap runs.
+contract Intruder {
+    function poke(address desk) external {
+        try IDeskCallback(desk).uniswapV3SwapCallback(1, -1, "") {} catch {}
+    }
+}
+
+/// @notice A well behaved callback (one, right token, right amount), but nothing is delivered.
+contract PhantomPool {
+    address public token0;
+    address public token1;
+    uint256 public claim;
+
+    constructor(address asset, address usdt, uint256 claim_) {
+        token0 = asset;
+        token1 = usdt;
+        claim = claim_;
+    }
+
+    function slot0() external pure returns (uint160, int24, uint16, uint16, uint16, uint8, bool) {
+        return (0, 0, 0, 1000, 1000, 0, true);
+    }
+
+    function observe(uint32[] calldata ago) external pure returns (int56[] memory a, uint160[] memory b) {
+        a = new int56[](ago.length);
+        b = new uint160[](ago.length);
+    }
+
+    function swap(address, bool, int256 amount, uint160, bytes calldata data) external returns (int256, int256) {
+        IDeskCallback(msg.sender).uniswapV3SwapCallback(amount, -int256(claim), data);
+        return (amount, -int256(claim));
     }
 }
 
@@ -329,6 +420,15 @@ contract HoldDeskTest is Fixture {
         sig = _signed(q);
         vm.prank(agent);
         desk.open(q, sig, 0);
+
+        // 200 USDT * 1 bp is never refunded: opening and dropping holds in a loop has a price
+        q = _quote(true, 200e6);
+        q.minFee = 19_999;
+        _expectOpen(q, HoldDesk.FeeTooLow.selector);
+        q.minFee = 20_000;
+        sig = _signed(q);
+        vm.prank(agent);
+        desk.open(q, sig, 0);
     }
 
     function testBadQuotes() public {
@@ -337,6 +437,9 @@ contract HoldDeskTest is Fixture {
         _expectOpen(q, HoldDesk.BadQuote.selector);
         q = _quote(true, 200e6);
         q.window = 0;
+        _expectOpen(q, HoldDesk.BadQuote.selector);
+        q = _quote(true, 200e6);
+        q.window = 5 minutes - 1;
         _expectOpen(q, HoldDesk.BadQuote.selector);
         q = _quote(true, 0);
         _expectOpen(q, HoldDesk.BadQuote.selector);
@@ -355,12 +458,68 @@ contract HoldDeskTest is Fixture {
         HoldDesk.Quote memory q = _quote(true, 200e6);
         q.minOut = 0.0667e18;
         _expectOpen(q, HoldDesk.PriceMoved.selector);
+        // WETH is token0: a higher tick is a dearer WETH, worse for buying and better for selling
         pool.setTicks(201, 0);
         _expectOpen(_quote(true, 200e6), HoldDesk.TwapDeviation.selector);
+        _open(false, 0.05e18);
         pool.setTicks(-201, 0);
-        _expectOpen(_quote(true, 200e6), HoldDesk.TwapDeviation.selector);
+        _expectOpen(_quote(false, 0.05e18), HoldDesk.TwapDeviation.selector);
+        _open(true, 200e6);
+        // far on the good side is fine, the edge of the band on the bad side too
+        pool.setTicks(-4_000, 0);
+        _open(true, 200e6);
         pool.setTicks(200, 0);
         _open(true, 200e6);
+    }
+
+    function testTheOrderItselfCountsForTheGuard() public {
+        // inside the band before the swap, 201 ticks outside its average after it
+        pool.setTicks(150, 0);
+        pool.setTickPerSwap(51);
+        _expectOpen(_quote(true, 200e6), HoldDesk.TwapDeviation.selector);
+        pool.setTickPerSwap(50);
+        _open(true, 200e6);
+        pool.setTicks(-150, 0);
+        pool.setTickPerSwap(-51);
+        vm.prank(owner);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.unwind(address(weth), false, 0.1e18, 1);
+        pool.setTickPerSwap(-50);
+        vm.prank(owner);
+        desk.unwind(address(weth), false, 0.1e18, 1);
+    }
+
+    function testGuardsWhenTheAssetIsToken1() public {
+        // the other way round: a lower tick is a dearer asset
+        MockToken x = new MockToken("X", 18);
+        MockPool p = new MockPool(address(usdt), address(x));
+        p.set(300_000e6, 100e18);
+        x.mint(address(p), 1_000e18);
+        usdt.mint(address(p), 3_000_000e6);
+        x.mint(address(desk), 1e18);
+        factory.set(address(x), address(usdt), 3000, address(p));
+        vm.prank(owner);
+        desk.setMarket(address(x), true, 600, 200, 500);
+        HoldDesk.Quote memory q = _quote(true, 200e6);
+        q.asset = address(x);
+        p.setTicks(-201, 0);
+        _expectOpen(q, HoldDesk.TwapDeviation.selector);
+        p.setTicks(201, 0);
+        bytes memory sig = _signed(q);
+        vm.prank(agent);
+        uint256 id = desk.open(q, sig, 0);
+        q = _quote(false, 0.05e18);
+        q.asset = address(x);
+        _expectOpen(q, HoldDesk.TwapDeviation.selector);
+        // the agent sells the held X: a higher tick is a lower price
+        p.movePrice(-1_000); // fewer X for more USDT: X is dearer
+        p.setTicks(501, 0);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 0);
+        p.setTicks(-5_000, 0);
+        vm.prank(agent);
+        assertGe(desk.cashOut(id, 1e6), 1e6, "gain");
     }
 
     function testDeskLimits() public {
@@ -402,17 +561,100 @@ contract HoldDeskTest is Fixture {
             desk.letGo(id);
         }
         vm.prank(owner);
-        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 5_050e6, 8 hours, 3, 5));
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 5_050e6, 5_050e6, 5 minutes, 8 hours, 3, 1, 5));
         vm.prank(stranger);
         vm.expectRevert(HoldDesk.DailyVolume.selector);
         desk.open(q, sig, 0);
-        uint256 tomorrow = 1_800_000_000 + 1 days;
-        vm.warp(tomorrow);
-        q.deadline = uint40(tomorrow + 60);
-        sig = _signed(q);
+    }
+
+    function testDailyLimitDrainsEvenlyAndCannotBeUsedTwiceAroundMidnight() public {
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 2_400e6, 2_400e6, 5 minutes, 8 hours, 3, 1, 5));
+        uint256 midnight = (uint256(1_800_000_000) / 1 days + 1) * 1 days;
+        vm.warp(midnight - 60);
+        for (uint256 i; i < 6; i++) {
+            uint256 id = _openAt(midnight - 60, 400e6);
+            vm.prank(trader);
+            desk.letGo(id);
+        }
+        _expectOpenAt(midnight - 60, 400e6);
+        vm.warp(midnight + 60);
+        _expectOpenAt(midnight + 60, 400e6); // a new day by the calendar changes nothing
+        // 2,400 a day is 100 an hour: four hours make room for 400
+        vm.warp(midnight - 60 + 4 hours - 1);
+        _expectOpenAt(midnight - 60 + 4 hours - 1, 400e6);
+        vm.warp(midnight - 60 + 4 hours);
+        _openAt(midnight - 60 + 4 hours, 400e6);
+    }
+
+    function testAHoldThatIsPaidForDoesNotUseUpTheDay() public {
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(500e6, 5_000e6, 800e6, 800e6, 5 minutes, 8 hours, 3, 1, 5));
+        uint256 t0 = 1_800_000_000;
+        usdt.mint(trader, 100_000e6);
+        // sixty yeses in a row, 24,000 USDT, inside a limit of 800
+        for (uint256 i; i < 60; i++) {
+            uint256 id = _openAt(t0, 400e6);
+            vm.prank(trader);
+            desk.take(id);
+        }
+        (uint128 used,) = desk.volume();
+        assertEq(used, 0, "nothing at risk, nothing used");
+        // a yes after a while gives back only what has not drained by itself
+        uint256 a = _openAt(t0, 400e6);
+        uint256 b = _openAt(t0, 400e6);
+        vm.warp(t0 + 6 hours); // 200 USDT drained
+        vm.prank(trader);
+        desk.letGo(a);
+        vm.prank(trader);
+        vm.expectRevert(HoldDesk.HoldExpired.selector);
+        desk.take(b);
+        vm.prank(trader);
+        desk.letGo(b);
+        (used,) = desk.volume();
+        assertEq(used, 800e6, "letting go gives nothing back");
+    }
+
+    function testGivingBackNeverReturnsMoreThanWasUsed() public {
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 2_400e6, 1_200e6, 5 minutes, 8 hours, 3, 1, 5));
+        uint256 t0 = 1_800_000_000;
+        uint256 mine = _openAt(t0, 400e6);
+        HoldDesk.Quote memory q = _quote(true, 1_000e6);
+        q.trader = stranger;
+        bytes memory sig = _signed(q);
+        vm.prank(trader);
+        desk.fundPurse(stranger, 10e6);
         vm.prank(stranger);
         desk.open(q, sig, 0);
-        assertEq(desk.volumeToday(), 100e6, "a new day starts at zero");
+        (uint128 used,) = desk.volume();
+        assertEq(used, 1_400e6, "both count");
+        vm.warp(t0 + 3 hours); // drained: 300 of the desk's limit, 150 of the trader's
+        vm.prank(trader);
+        desk.take(mine);
+        (used,) = desk.volume();
+        assertEq(used, 1_400e6 - 300e6 - 100e6, "400 minus the 300 that may have drained already");
+        (used,) = desk.volumeOf(trader);
+        assertEq(used, 0, "the trader's own meter");
+    }
+
+    function testOneTraderCannotUseUpEverybodysDay() public {
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 2_400e6, 1_000e6, 5 minutes, 8 hours, 3, 1, 5));
+        uint256 t0 = 1_800_000_000;
+        for (uint256 i; i < 2; i++) {
+            uint256 id = _openAt(t0, 500e6);
+            vm.prank(trader);
+            desk.letGo(id);
+        }
+        _expectOpenAt(t0, 10e6);
+        HoldDesk.Quote memory q = _quote(true, 1_000e6);
+        q.trader = stranger;
+        bytes memory sig = _signed(q);
+        vm.prank(trader);
+        desk.fundPurse(stranger, 10e6);
+        vm.prank(stranger);
+        desk.open(q, sig, 0);
     }
 
     function testCannotHoldMoreThanTheInventory() public {
@@ -616,15 +858,56 @@ contract HoldDeskTest is Fixture {
         vm.prank(stranger);
         vm.expectRevert(HoldDesk.NotAllowed.selector);
         desk.cashOut(id, 0);
-        pool.setTicks(501, 0);
-        vm.prank(agent);
-        vm.expectRevert(HoldDesk.TwapDeviation.selector);
-        desk.cashOut(id, 0);
-        pool.setTicks(0, 0);
         vm.warp(_hold(id).expiry + 1);
         vm.prank(agent);
         vm.expectRevert(HoldDesk.HoldExpired.selector);
         desk.cashOut(id, 0);
+    }
+
+    function testSellHoldThatIsBehindCannotBeCashedOut() public {
+        uint256 id = _open(false, 0.05e18);
+        pool.movePrice(500);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TooExpensive.selector);
+        desk.cashOut(id, 0);
+    }
+
+    function testAgentCannotCashOutMuchBelowTheAverage() public {
+        // WETH is token0, so a lower tick is a lower price: bad for selling the held WETH
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(800);
+        pool.setTicks(-501, 0);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 0);
+        // above the average is good for the trader, however far
+        pool.setTicks(5_000, 0);
+        vm.prank(agent);
+        desk.cashOut(id, 1e6);
+    }
+
+    function testAgentCannotBuyBackMuchAboveTheAverage() public {
+        uint256 id = _open(false, 0.05e18);
+        pool.movePrice(-800);
+        pool.setTicks(501, 0);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 0);
+        pool.setTicks(-5_000, 0);
+        vm.prank(agent);
+        desk.cashOut(id, 1e6);
+    }
+
+    function testTheTraderNeedsNoAverageToCashOut() public {
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(800);
+        pool.setTicks(-5_000, 0);
+        pool.setTooOld(true); // even when the pool has forgotten its prices
+        vm.prank(agent);
+        vm.expectRevert(bytes("OLD"));
+        desk.cashOut(id, 0);
+        vm.prank(trader);
+        assertGe(desk.cashOut(id, 5e6), 5e6, "gain");
     }
 
     // ------------------------------------------------------------ owner and quoter
@@ -644,26 +927,185 @@ contract HoldDeskTest is Fixture {
     }
 
     function testMarketPoolCannotBeSwapped() public {
-        MockPool other = new MockPool(address(weth), address(usdt));
+        // not even if the factory named another pool later
+        factory.set(address(weth), address(usdt), 3000, address(new MockPool(address(weth), address(usdt))));
         vm.startPrank(owner);
-        vm.expectRevert(HoldDesk.BadMarket.selector);
-        desk.setMarket(address(weth), address(other), true, 600, 200, 500);
+        desk.setMarket(address(weth), true, 600, 200, 500);
+        (address used,,,,,) = desk.markets(address(weth));
+        assertEq(used, address(pool), "the first pool stays");
         // the owner cannot make open holds impossible to cash out either
         vm.expectRevert(HoldDesk.BadMarket.selector);
-        desk.setMarket(address(weth), address(pool), true, 600, 200, 499);
+        desk.setMarket(address(weth), true, 600, 200, 499);
         vm.expectRevert(HoldDesk.BadMarket.selector);
-        desk.setMarket(address(weth), address(pool), true, 3600, 200, 500);
-        desk.setMarket(address(weth), address(pool), false, 600, 100, 600);
+        desk.setMarket(address(weth), true, 601, 200, 500);
+        desk.setMarket(address(weth), false, 600, 100, 600);
         vm.stopPrank();
         _expectOpen(_quote(true, 200e6), HoldDesk.MarketClosed.selector);
     }
 
-    function testMarketMustPairWithUsdt() public {
+    function testPoolsComeFromTheFactoryOnly() public {
         MockToken other = new MockToken("X", 18);
-        MockPool wrong = new MockPool(address(weth), address(other));
-        vm.prank(owner);
+        new MockPool(address(other), address(usdt)); // exists, but HSKSwap's factory does not know it
+        vm.startPrank(owner);
         vm.expectRevert(HoldDesk.BadMarket.selector);
-        desk.setMarket(address(other), address(wrong), true, 600, 200, 500);
+        desk.setMarket(address(other), true, 600, 200, 500);
+        // a pool of the same pair with another fee does not count
+        MockPool cheap = new MockPool(address(other), address(usdt));
+        factory.set(address(other), address(usdt), 500, address(cheap));
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(other), true, 600, 200, 500);
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(usdt), true, 600, 200, 500);
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(0), true, 600, 200, 500);
+        vm.stopPrank();
+    }
+
+    function testThePoolMustRememberTheWholeWindow() public {
+        MockToken other = new MockToken("X", 18);
+        MockPool p = new MockPool(address(other), address(usdt));
+        factory.set(address(other), address(usdt), 3000, address(p));
+        p.setSlots(240); // 478 seconds when somebody writes a price in every block
+        vm.startPrank(owner);
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(other), true, 479, 200, 500);
+        desk.setMarket(address(other), true, 478, 200, 500);
+        vm.stopPrank();
+    }
+
+    function testMarketGuardsHaveBounds() public {
+        MockToken other = new MockToken("X", 18);
+        factory.set(address(other), address(usdt), 3000, address(new MockPool(address(other), address(usdt))));
+        vm.startPrank(owner);
+        uint24[2][4] memory bad = [[uint24(0), 500], [uint24(1_001), 500], [uint24(200), 0], [uint24(200), 2_001]];
+        for (uint256 i; i < 4; i++) {
+            vm.expectRevert(HoldDesk.BadMarket.selector);
+            desk.setMarket(address(other), true, 600, bad[i][0], bad[i][1]);
+        }
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(other), true, 59, 200, 500);
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(other), true, 3601, 200, 500);
+        vm.stopPrank();
+    }
+
+    // ------------------------------------------------------------ a pool that lies
+
+    function testPoolThatAsksForMoreGetsNothing() public {
+        pool.setGreed(1);
+        _expectOpen(_quote(true, 200e6), HoldDesk.TooExpensive.selector);
+        vm.prank(owner);
+        vm.expectRevert(HoldDesk.TooExpensive.selector);
+        desk.unwind(address(weth), false, 0.1e18, 1);
+        pool.setGreed(0);
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(500);
+        pool.setGreed(1);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TooExpensive.selector);
+        desk.cashOut(id, 0);
+    }
+
+    function testOnlyThePoolIsPaidDuringASwap() public {
+        // somebody else calls in the middle of the swap and gets nothing, the order goes through
+        pool.setMiddle(address(new Intruder()));
+        uint256 before = usdt.balanceOf(address(desk));
+        _open(true, 200e6);
+        assertEq(before - usdt.balanceOf(address(desk)), 200e6, "paid once, to the pool");
+    }
+
+    function testPoolThatAsksTwiceGetsNothing() public {
+        pool.setTwice(true);
+        _expectOpen(_quote(true, 200e6), HoldDesk.BadCallback.selector);
+    }
+
+    function testPoolThatDeliversLessIsMeasured() public {
+        // it reports the full amount and sends one unit less: the hold is what arrived
+        uint256 id = _open(true, 200e6);
+        uint256 full = _hold(id).held;
+        pool.setShort(1e12);
+        uint256 before = weth.balanceOf(address(desk));
+        id = _open(true, 200e6);
+        assertEq(_hold(id).held, weth.balanceOf(address(desk)) - before, "what arrived");
+        assertTrue(_hold(id).held < full, "not what was reported");
+        HoldDesk.Quote memory q = _quote(true, 200e6);
+        q.minOut = uint128(_hold(id).held);
+        pool.setShort(2e15);
+        _expectOpen(q, HoldDesk.PriceMoved.selector);
+        // and a cash-out that should buy back the asset exactly
+        pool.setShort(0);
+        id = _open(false, 0.05e18);
+        pool.movePrice(-800);
+        pool.setShort(1);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.PriceMoved.selector);
+        desk.cashOut(id, 0);
+    }
+
+    function testPoolThatForgetsToAskIsRefused() public {
+        pool.setCheat(true); // tokens for free are not an order that was filled
+        _expectOpen(_quote(true, 200e6), HoldDesk.PriceMoved.selector);
+    }
+
+    function testPoolCannotReenter() public {
+        pool.setReenter(true);
+        _expectOpen(_quote(true, 200e6), HoldDesk.Reentrancy.selector);
+    }
+
+    /// The first version let its owner empty the desk with a pool and a token of their own: purses, reserved fees and
+    /// held tokens. This is the same attack, with a factory that would even vouch for the pool.
+    function testOwnerCannotDrainWithAPoolOfTheirOwn() public {
+        _open(true, 400e6);
+        _open(false, 0.05e18);
+        vm.startPrank(owner);
+        desk.withdraw(address(usdt), desk.free(address(usdt)));
+        desk.withdraw(address(weth), desk.free(address(weth)));
+        uint256 owedUsdt = usdt.balanceOf(address(desk));
+        uint256 owedWeth = weth.balanceOf(address(desk));
+        address[2] memory loot = [address(usdt), address(weth)];
+        for (uint256 i; i < 2; i++) {
+            EvilToken evil = new EvilToken();
+            EvilPool p = new EvilPool(address(evil), address(usdt), loot[i]);
+            vm.expectRevert(HoldDesk.BadMarket.selector);
+            desk.setMarket(address(evil), true, 60, 1, 1);
+            factory.set(address(evil), address(usdt), 3000, address(p));
+            desk.setMarket(address(evil), true, 60, 1, 1);
+            vm.expectRevert(); // asks for everything the desk has
+            desk.unwind(address(evil), false, 1, 0);
+            p.setAsk(1); // asks for one unit, which would be paid in the evil token, not in the desk's
+            try desk.unwind(address(evil), false, 1, 0) {} catch {}
+        }
+        vm.stopPrank();
+        assertEq(usdt.balanceOf(address(desk)), owedUsdt, "USDT untouched");
+        assertEq(weth.balanceOf(address(desk)), owedWeth, "WETH untouched");
+    }
+
+    /// The second half of the same hole: a pool that reports a payment that never came.
+    function testPhantomOutputIsNotBelieved() public {
+        vm.prank(trader);
+        desk.fundPurse(trader, 900e6);
+        address friend = address(0xF1E9D);
+        vm.startPrank(owner);
+        desk.withdraw(address(usdt), desk.free(address(usdt)));
+        uint256 owed = desk.totalPurses();
+        MockToken evil = new MockToken("EVIL", 18);
+        evil.mint(address(desk), 1);
+        evil.mint(friend, 1);
+        PhantomPool p = new PhantomPool(address(evil), address(usdt), owed);
+        factory.set(address(evil), address(usdt), 3000, address(p));
+        desk.setMarket(address(evil), true, 60, 1, 1);
+        desk.setQuoter(vm.addr(0xE711));
+        desk.setLimits(HoldDesk.Limits(type(uint128).max, type(uint128).max, type(uint128).max, type(uint128).max, 300, 300, 0, 1, 5));
+        vm.stopPrank();
+        HoldDesk.Quote memory q = HoldDesk.Quote({
+            trader: friend, asset: address(evil), buy: false, amountIn: 1, minOut: 1, fee: 0, minFee: 0, window: 300,
+            deadline: uint40(block.timestamp + 60), salt: 0
+        });
+        bytes memory sig = _signAs(0xE711, desk.quoteDigest(q));
+        vm.prank(friend);
+        vm.expectRevert(HoldDesk.PriceMoved.selector);
+        desk.open(q, sig, 0);
+        assertEq(usdt.balanceOf(address(desk)), owed, "the purses are still there");
     }
 
     function testOnlyOwner() public {
@@ -725,32 +1167,35 @@ contract HoldDeskTest is Fixture {
     }
 
     function testBadLimits() public {
-        HoldDesk.Limits memory l = HoldDesk.Limits(0, 1, 1, 60, 0, 1);
+        HoldDesk.Limits[9] memory bad = [
+            HoldDesk.Limits(0, 10, 10, 10, 300, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 5, 10, 10, 300, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 9, 9, 300, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 9, 300, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 11, 300, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 10, 299, 300, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 10, 300, 299, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 10, 300, 7 days + 1, 0, 1, 1),
+            HoldDesk.Limits(10, 10, 10, 10, 300, 300, 0, 0, 1)
+        ];
         vm.startPrank(owner);
+        for (uint256 i; i < bad.length; i++) {
+            vm.expectRevert(HoldDesk.BadLimits.selector);
+            desk.setLimits(bad[i]);
+        }
         vm.expectRevert(HoldDesk.BadLimits.selector);
-        desk.setLimits(l);
-        l = HoldDesk.Limits(10, 5, 10, 60, 0, 1);
-        vm.expectRevert(HoldDesk.BadLimits.selector);
-        desk.setLimits(l);
-        l = HoldDesk.Limits(10, 10, 9, 60, 0, 1);
-        vm.expectRevert(HoldDesk.BadLimits.selector);
-        desk.setLimits(l);
-        l = HoldDesk.Limits(10, 10, 10, 59, 0, 1);
-        vm.expectRevert(HoldDesk.BadLimits.selector);
-        desk.setLimits(l);
-        l = HoldDesk.Limits(10, 10, 10, 60, 0, 0);
-        vm.expectRevert(HoldDesk.BadLimits.selector);
-        desk.setLimits(l);
+        desk.setLimits(HoldDesk.Limits(10, 10, 10, 10, 300, 300, 0, 1, 0));
+        desk.setLimits(HoldDesk.Limits(10, 10, 10, 10, 300, 300, 0, 1, 1));
         vm.stopPrank();
     }
 
     // ------------------------------------------------------------ fuzz
 
     function testFuzzFeeBySecond(uint32 window, uint96 fee, uint96 minFee, uint32 wait) public {
-        window = uint32(bound(window, 60, 8 hours));
+        window = uint32(bound(window, 5 minutes, 8 hours));
         uint256 floor = (uint256(200e6) * 3 * window + 35_999_999) / 36_000_000;
-        fee = uint96(bound(fee, floor, 2e6));
-        minFee = uint96(bound(minFee, 0, fee));
+        fee = uint96(bound(fee, floor < 0.02e6 ? 0.02e6 : floor, 2e6));
+        minFee = uint96(bound(minFee, 0.02e6, fee));
         wait = uint32(bound(wait, 0, window));
         HoldDesk.Quote memory q = _quote(true, 200e6);
         q.window = window;
@@ -803,6 +1248,51 @@ contract HoldDeskTest is Fixture {
         } catch {
             assertEq(uint256(_hold(id).status), uint256(HoldDesk.Status.Open), "unchanged when there is no gain");
         }
+    }
+
+    /// The daily limit can be used once and then drains, whatever is opened, dropped or paid for.
+    function testFuzzDailyLimit(uint8[12] memory acts, uint16[12] memory waits) public {
+        uint256 cap = 2_000e6;
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 50_000e6, uint128(cap), uint128(cap), 5 minutes, 8 hours, 3, 1, 50));
+        usdt.mint(address(desk), 50_000e6);
+        usdt.mint(trader, 50_000e6);
+        uint256 t0 = 1_800_000_000;
+        uint256 t = t0;
+        uint256 dropped;
+        for (uint256 i; i < 12; i++) {
+            t += uint256(waits[i]) % 4 hours;
+            vm.warp(t);
+            HoldDesk.Quote memory q = _quote(true, 400e6);
+            q.deadline = uint40(t + 60);
+            bytes memory sig = _signed(q);
+            vm.prank(trader);
+            try desk.open(q, sig, 0) returns (uint256 id) {
+                vm.prank(trader);
+                if (acts[i] % 2 == 0) {
+                    desk.letGo(id);
+                    dropped += 400e6;
+                } else {
+                    desk.take(id);
+                }
+            } catch {}
+            // what was dropped so far fits into one limit plus what drained since the start
+            assertLe(dropped, cap + cap * (t - t0) / 1 days, "dropped volume");
+        }
+    }
+
+    function _openAt(uint256 at, uint128 amountIn) private returns (uint256 id) {
+        HoldDesk.Quote memory q = _quote(true, amountIn);
+        q.deadline = uint40(at + 60);
+        bytes memory sig = _signed(q);
+        vm.prank(trader);
+        id = desk.open(q, sig, 0);
+    }
+
+    function _expectOpenAt(uint256 at, uint128 amountIn) private {
+        HoldDesk.Quote memory q = _quote(true, amountIn);
+        q.deadline = uint40(at + 60);
+        _expectOpen(q, HoldDesk.DailyVolume.selector);
     }
 
     function _expectOpen(HoldDesk.Quote memory q, bytes4 selector) private {
