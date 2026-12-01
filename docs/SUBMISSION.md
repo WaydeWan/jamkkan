@@ -54,8 +54,9 @@ The writer is about even (+0.2 bps a hold) against the worst possible customer, 
 
 ## Run it
 
+Clone the repository, then:
+
 ```bash
-git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo     # private fork of HSK Chain mainnet (needs Foundry's anvil), http://127.0.0.1:8801
 npm run watch    # read only, on mainnet: what would the agent do right now?
