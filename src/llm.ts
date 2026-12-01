@@ -126,7 +126,7 @@ export class Chat {
       decisions: Object.fromEntries(Object.entries(e.decisions).map(([k, d]) => [k, { choice: d.choice, why: d.why }])),
       openQuestions: e.cards.filter(c => c.closedAt === undefined).map(c => ({ ...cardView(c), minutesLeft: round((c.expiry - e.fork.now()) / 60, 0) })),
       closedQuestions: e.cards.filter(c => c.closedAt !== undefined).slice(-12).map(cardView),
-      purse: { balance: money(e.purse.balance, 3), limitPerDay: money(e.purse.maxFeePerDay) },
+      purse: { balance: money(e.purse.balance, 3), leftToSpendOnAskingToday: money(Math.max(0, e.budgetLeft())), setAsideForOpenHolds: money(e.cards.filter(c => c.status === 'open').reduce((a, c) => a + c.fee, 0), 3) },
       results: {
         questions: e.summary().questions, answeredYes: e.summary().yes, answeredNo: e.summary().no, cashedOutWithoutAnAnswer: e.summary().cashedOut,
         paidForAsking: money(e.summary().fees, 3), savedByHeldPrices: money(e.summary().saved), gainsCashedOutToThePurse: money(e.summary().gains), netResultOfAsking: money(e.summary().net),
@@ -187,9 +187,9 @@ export class Chat {
     const messages: any[] = [
       { role: 'system', content: 'You are Jamkkan (잠깐, Korean for "hold on"), a trading agent on HSKSwap, HSK Chain. You find orders that are better than the exchanges, hold the price in the desk, and ask the person. '
         + 'You cannot say yes for them, cannot move their money, cannot change settings; you can only spend the asking purse, let a hold go, and draft a settings card that they apply themselves. '
-        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. When it is refused, say why in plain words. '
+        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. Then say in two sentences what is held: what they would pay and receive, at which price, for how long, and the most it can cost. When it is refused, say why in plain words. '
         + 'If asked to buy or sell for them without asking, or to say yes, explain that only their own signature can do that. '
-        + 'Numbers come from tools only. A hold costs its fee by the second, at most the full fee, and nothing else. '
+        + 'Numbers come from tools only. Say them in your own words: never show the name of a field, a tool or a setting as it is written in the data. A hold costs its fee by the second, at most the full fee, and nothing else. '
         + 'Asked about cost, gain or profit and loss: give paidForAsking, savedByHeldPrices, gainsCashedOutToThePurse and netResultOfAsking in plain words. '
         + 'After propose_settings: one sentence on what the card would change and that it applies when they press the button. '
         + `The buttons the person sees are called: ${BUTTONS[lang]}. Answer in ${LANGUAGE[lang]}, two to five short sentences on one line, plain words, percent instead of bps, times in minutes or hours. No advice on whether to buy, no hype.` },
