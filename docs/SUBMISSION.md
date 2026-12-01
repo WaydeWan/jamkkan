@@ -21,7 +21,7 @@ When the agent finds a trade, **the swap happens at once, with somebody else's m
 
 - **Yes**: one Permit2 signature, no gas. You pay the held price and receive the held tokens, whatever the market did meanwhile.
 - **No**: the asking fee for the minutes used. If the hold is ahead, its gain is still yours.
-- **Silence**: the asking fee, and nothing else can happen to you. If the price moved your way, the agent trades the held tokens back, the desk gets its price, and the difference goes to your purse, without any of your money.
+- **Silence**: the asking fee, and nothing else can happen to you. If the price moved your way, the agent trades the held tokens back some minutes before the end, the desk gets its price, and the difference goes to your purse, without any of your money.
 
 A hold is a right, never a duty. The most a question can cost is on the card before you answer: about 0.1 to 0.2 USDT for a 100 USDT order held for two hours. No stop order can slip, because the loss of every idea is capped by construction.
 
@@ -31,7 +31,7 @@ We went through the names and summaries of the 133 projects listed on December 1
 
 ## What the AI can and cannot do
 
-Its key can open holds with your prepaid asking purse (limits per question, per day and per size in the contract), let holds go, cash gains into your purse, and relay your signature. It cannot say yes, touch your wallet, or withdraw from the purse. The pricing key can only sign prices and fees for new holds. The desk owner cannot take back held tokens or bring a pool of their own: pools come from HSKSwap's factory, and the desk counts what arrived instead of believing a pool. The page has a panel that tries all of this with stolen keys; the answers are the contract's own.
+Its key can open holds with your prepaid asking purse (limits per question, per day and per size in the contract), let holds go, cash gains into your purse, and relay your signature. It cannot say yes, touch your wallet, or withdraw from the purse. The pricing key can only sign prices and fees for new holds. The desk owner cannot take back held tokens or plug in a fake pool: pools come from HSKSwap's factory, and the desk counts what arrived instead of believing a pool. The page has a panel that tries all of this with stolen keys; the answers are the contract's own.
 
 The language model writes each question, talks in English, Korean and Chinese, opens a hold when you ask for one, and drafts settings (order size, questions per day, budget, markets, quiet hours) that apply only when you press Apply.
 
@@ -47,9 +47,9 @@ The writer is about even (+0.2 bps a hold) against the worst possible customer, 
 
 ## What is in the repository
 
-- `HoldDesk.sol`: holds, purses, signed quotes, average-price guard, daily meters, Permit2 yes, cash-out. 83 tests (unit, fuzz, invariants, pools that lie, and 12 on a fork of HSK Chain mainnet with the real pools, factory and Permit2).
-- The agent in TypeScript: five exchange feeds, pool quotes with fee and impact, fee model, hold/ask/leave decision, private-fork demo, page in three languages. 16 unit and 16 end-to-end tests.
-- docs/SECURITY.md: who can do what, measured worst cases, and the ten problems an independent review found in the first version, two of them severe. All are fixed and the attacks are tests.
+- `HoldDesk.sol`: holds, purses, signed quotes, average-price guard, daily meters, Permit2 yes, cash-out. 88 tests (unit, fuzz, invariants, pools that lie, and 13 on a fork of HSK Chain mainnet with the real pools, factory and Permit2).
+- The agent in TypeScript: five exchange feeds, pool quotes with fee and impact, fee model, hold/ask/leave decision, private-fork demo, page in three languages. 16 unit and 22 end-to-end tests.
+- docs/SECURITY.md: who can do what, measured worst cases, and what an independent reviewer found in two rounds (ten problems in the first version, eight in the fixed one), what was done, and what is left. The attacks are tests.
 - The research scripts and their outputs.
 
 ## Run it

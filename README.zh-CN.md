@@ -4,7 +4,7 @@
 
 [English](README.md) · [한국어](README.ko.md) · HSK Chain Horizon Hackathon Seoul，赛道 1（AI Agent Trading）
 
-[演示视频（3:54）](https://youtu.be/AiI-Ww_vF_c) · [实时页面：此刻 Agent 会怎么做](https://waydewan.github.io/jamkkan/?lang=zh)
+[演示视频（3:59）](https://youtu.be/8j4wu_Mt5Es) · [实时页面：此刻 Agent 会怎么做](https://waydewan.github.io/jamkkan/?lang=zh)
 
 ![页面：手机上的冻价卡片、市场、钱在哪里](docs/img/page.png)
 
@@ -31,7 +31,7 @@ Agent 找到一笔交易时，**兑换立刻发生，用的是别人的钱**。�
 
 - **同意**：签一次名，不付 gas。不管这段时间市场怎么走，你付冻住的价格，拿走留着的代币。
 - **不要**：只付用掉的那几分钟的提问费。如果这次冻价已经有收益，收益仍归你，Agent 会替你兑现。
-- **不回答**：只付提问费，别的什么都不会发生。如果价格对你有利，Agent 把代币换回去，柜台拿回本金，差额进你的小钱包，全程不用你的钱。
+- **不回答**：只付提问费，别的什么都不会发生。如果价格对你有利，Agent 在到期前几分钟把代币换回去，柜台拿回本金，差额进你的小钱包，全程不用你的钱。
 
 冻价是权利，不是义务。每个问题最多花多少，回答之前就写在卡片上：100 USDT 的订单冻两小时约 0.1 到 0.2 USDT。
 
@@ -68,11 +68,11 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo      # HSK Chain 主网的本地分叉，http://127.0.0.1:8801
 npm run watch     # 只读主网：现在 Agent 会怎么做
-npm test          # 16 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 16 个（合约的 83 个测试在 contracts 里用 forge test）
+npm test          # 16 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 22 个（合约的 88 个测试在 contracts 里用 forge test）
 ```
 
 ## 哪些是真的，哪些是模拟
 
-池子、代币、Permit2、交易所价格、每一次合约调用和签名都是真的。余额和密钥是为分叉造的；推动池价的“另一位交易者”和时间跳跃是模拟。合约还没有部署到主网，这个仓库不会向真实的链发送任何交易。未经审计。第一版经独立审查发现十个问题，其中两个严重；都已修复，这些攻击现在是测试：[docs/SECURITY.md](docs/SECURITY.md)。
+池子、代币、Permit2、交易所价格、每一次合约调用和签名都是真的。余额和密钥是为分叉造的；推动池价的“另一位交易者”和时间跳跃是模拟。合约还没有部署到主网，这个仓库不会向真实的链发送任何交易。未经审计。独立审查者攻击了两轮：第一版找到十个问题，修复后的版本又找到八个。改了什么、还剩什么，都写在 [docs/SECURITY.md](docs/SECURITY.md)，这些攻击现在是测试。
 
 MIT 许可。市场数据和交易所读取代码来自我们的另一个参赛项目 [Nunchi](https://github.com/WaydeWan/HSK-Agent)。

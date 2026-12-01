@@ -4,7 +4,7 @@
 
 [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · HSK Chain Horizon Hackathon Seoul, Track 1 (AI Agent Trading)
 
-[Demo video (3:54)](https://youtu.be/AiI-Ww_vF_c) · [Live page: what would the agent do right now?](https://waydewan.github.io/jamkkan/)
+[Demo video (3:59)](https://youtu.be/8j4wu_Mt5Es) · [Live page: what would the agent do right now?](https://waydewan.github.io/jamkkan/)
 
 ![The page: a held price on the phone, the market, the money](docs/img/page.png)
 
@@ -33,7 +33,7 @@ When the agent finds a trade, **the swap happens at once, with somebody else's m
 
 - **Yes**: one signature, no gas. You pay the held price and receive the held tokens, whatever the market did meanwhile.
 - **No**: you pay the asking fee for the minutes used. If the hold is ahead, its gain is still yours: the agent cashes it out.
-- **Silence**: you pay the asking fee, and nothing else can happen to you. If the price moved your way, the agent trades the held tokens back, the desk gets its price, and the difference lands in your purse. That needs none of your money.
+- **Silence**: you pay the asking fee, and nothing else can happen to you. If the price moved your way, the agent trades the held tokens back some minutes before the end, the desk gets its price, and the difference lands in your purse. That needs none of your money.
 
 A hold is a right, never a duty. The most any question can cost is written on the card before you answer: about 0.1 to 0.2 USDT for a 100 USDT order held for two hours.
 
@@ -85,12 +85,12 @@ npm ci
 npm run demo          # private fork of HSK Chain mainnet, http://127.0.0.1:8801
 npm run watch         # read only, on mainnet: what would the agent do right now?
 npm test              # 16 unit tests
-JAMKKAN_FORK=1 npm test    # plus 16 end-to-end tests on a fork
-cd contracts && forge test                                             # 71 unit, fuzz and invariant tests
-HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 12 tests on real pools and Permit2
+JAMKKAN_FORK=1 npm test    # plus 22 end-to-end tests on a fork
+cd contracts && forge test                                             # 75 unit, fuzz and invariant tests
+HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 13 tests on real pools and Permit2
 ```
 
-Set `OPENAI_API_KEY` for the language model. Without a key the page uses built-in wording and simple commands, everything else is the same.
+Set `OPENAI_API_KEY` for the language model. Without a key the page uses built-in wording and simple commands, everything else is the same. The agent knows that a person in Seoul sleeps at night and holds prices longer then; `npm run demo -- --ahead 8` starts the fork's clock eight hours ahead.
 
 ## What is real and what is simulated
 
@@ -116,7 +116,7 @@ The contract is not deployed on mainnet yet. Nothing in this repository sends a 
 ## Repository
 
 ```
-contracts/  HoldDesk.sol, 83 tests
+contracts/  HoldDesk.sol, 88 tests
 src/        agent, pricing, private fork, language model, server (TypeScript, viem only)
 web/        the page, three languages
 research/   the studies behind the numbers (Python standard library)
@@ -129,6 +129,6 @@ docs/       ARCHITECTURE, SECURITY, RESEARCH, SUBMISSION
 - The fee rule was tuned on up to seven usable months of one venue. It is not a promise.
 - The desk owner carries price risk on what people let go, and needs inventory for sell holds.
 - The quoting key can misprice within the on-chain guards (average-price band, size, exposure and daily limits), see [docs/SECURITY.md](docs/SECURITY.md).
-- Not audited. An independent review of the first version found ten problems, two of them severe. They are fixed, described in [docs/SECURITY.md](docs/SECURITY.md#what-a-review-found-in-the-first-version), and the attacks are tests now.
+- Not audited. An independent reviewer attacked it twice and found ten problems in the first version and eight in the fixed one. What was done about each, and what is left, is in [docs/SECURITY.md](docs/SECURITY.md#what-two-reviews-found); the attacks are tests now.
 
 By [WaydeWan](https://github.com/WaydeWan). The market data set and the exchange readers come from our other entry, [Nunchi](https://github.com/WaydeWan/HSK-Agent). MIT licence.

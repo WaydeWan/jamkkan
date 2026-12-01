@@ -54,12 +54,12 @@ export function cardWriter(cfg: LlmConfig, lang: () => Lang): Writer {
         messages: [
           { role: 'system', content: 'You are the trading agent Jamkkan on HSKSwap (HSK Chain). A rule found an order that is better than the exchanges, all costs included, and you put it to the person. '
             + 'veto: normally "none". Use "exchanges-disagree" only when exchangesDisagree is above 0.40%, "thin-reference" only when exchangesCompared is below 2, "repeat" only when lastTwoAnswersWereNoToThis is true. '
-            + `Write in ${LANGUAGE[lang()]}. headline: at most 48 characters, what is offered (for example "Buy WETH 1.06% under the exchanges"). note: two short sentences for somebody who does not trade. First the price on HSKSwap and on the exchanges. Then why it is held or not, like "You usually answer in about 30 minutes; waiting that long has cost 0.11% here on average, holding it costs 0.05%." `
+            + `Write in ${LANGUAGE[lang()]}. headline: at most 48 characters, what is offered (for example "Buy WETH 1.06% under the exchanges"). note: two short sentences for somebody who does not trade. First the price on HSKSwap and on the exchanges. Then why it is held or not, like "You usually answer in about 30 minutes; waiting that long has cost 0.11% here on average, holding it that long costs 0.05%." Both percentages are for the usual answer time. `
             + 'Use only the numbers given and keep their units. Prices with thousands separators. No advice, no hype, no promises, no emoji.' },
           { role: 'user', content: JSON.stringify({
             what: `${c.side} ${c.asset}`, order: `${c.sizeUsdt} USDT`, priceOnHskswap: show(c.price), priceOnExchanges: show(c.exchange),
             betterThanExchanges: percent(c.edgeBps), exchangesCompared: row?.ref?.sources ?? 0, exchangesDisagree: percent(row?.ref?.spreadBps ?? 0),
-            priceIsHeld: d.choice === 'hold', heldFor: d.choice === 'hold' ? `${c.windowMin / 60} hours` : null, answerUsuallyTakes: `${Math.round(d.expectedMin)} minutes`,
+            priceIsHeld: d.choice === 'hold', answerUsuallyTakes: `${Math.round(d.expectedMin)} minutes`,
             waitingThatLongCostOnAverage: d.wait ? percent(d.wait.mean) : null, holdingThatLongCosts: d.expectedFeeBps === null ? null : percent(d.expectedFeeBps),
             lastTwoAnswersWereNoToThis: repeated, questionsPerDay: settings.questionsPerDay }) },
         ],
@@ -107,9 +107,20 @@ const cardView = (c: Card) => ({
   savedAgainstThePool: money(c.savedUsdt), gainIfCashedOutNow: money(c.closedAt === undefined && (c.gainNow ?? 0) > 0 ? c.gainNow : undefined), gainCashedOut: money(c.gain),
 });
 
+/** What is held, in one sentence: the same words with and without a model. */
+const heldWords = (c: Card, lang: Lang): string => {
+  const [pay, get, fee] = [amount(c.payToken, c.pay), amount(c.receiveToken, c.receive), money(c.fee, 3)];
+  return {
+    en: `Held: pay ${pay}, receive ${get}, for ${c.windowMin} minutes. The most it can cost you is ${fee}.`,
+    ko: `가격을 잡아 두었어요: ${pay} → ${get}, ${c.windowMin}분 동안. 최대 비용은 ${fee}예요.`,
+    zh: `价格已冻住：付 ${pay}，得 ${get}，保留 ${c.windowMin} 分钟，最多花 ${fee}。`,
+  }[lang];
+};
+
 export class Chat {
   turns: Turn[] = [];
   proposals: Proposal[] = [];
+  private lang: Lang = 'en';
   private next = 1;
   readonly engine: Engine;
   readonly cfg: LlmConfig | null;
@@ -153,7 +164,7 @@ export class Chat {
         if (!e.allowed(asset, side)) return { error: 'This market or direction is switched off in the settings. The person can change them on a settings card.' };
         const d = e.consider(asset, side, size);
         const card = await e.ask(asset, side, { ...d, choice: 'hold', why: 'worth-it' }, { sizeUsdt: size, windowMin, byPerson: true });
-        return card ? cardView(card) : { error: 'not opened' };
+        return card ? { ...cardView(card), say: heldWords(card, this.lang) } : { error: 'not opened' };
       }
       case 'say_no': return cardView(await e.answer(Number(args.card), 'no'));
       case 'propose_settings': {
@@ -172,6 +183,7 @@ export class Chat {
 
   async say(text: string, lang: Lang): Promise<string> {
     this.turns.push({ role: 'user', text });
+    this.lang = lang;
     let answer: string;
     try {
       answer = this.cfg ? await this.model(lang) : await this.rules(text, lang);
@@ -187,7 +199,7 @@ export class Chat {
     const messages: any[] = [
       { role: 'system', content: 'You are Jamkkan (잠깐, Korean for "hold on"), a trading agent on HSKSwap, HSK Chain. You find orders that are better than the exchanges, hold the price in the desk, and ask the person. '
         + 'You cannot say yes for them, cannot move their money, cannot change settings; you can only spend the asking purse, let a hold go, and draft a settings card that they apply themselves. '
-        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. Then say in two sentences what is held: what they would pay and receive, at which price, for how long, and the most it can cost. When it is refused, say why in plain words. '
+        + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. When it is refused, say why in plain words. '
         + 'If asked to buy or sell for them without asking, or to say yes, explain that only their own signature can do that. '
         + 'Numbers come from tools only. Say them in your own words: never show the name of a field, a tool or a setting as it is written in the data. A hold costs its fee by the second, at most the full fee, and nothing else. '
         + 'Asked about cost, gain or profit and loss: give paidForAsking, savedByHeldPrices, gainsCashedOutToThePurse and netResultOfAsking in plain words. '
@@ -202,6 +214,9 @@ export class Chat {
       for (const call of m.tool_calls) {
         let result: unknown;
         try { result = await this.run(call.function.name, JSON.parse(call.function.arguments || '{}')); } catch (error) { result = { error: (error as Error).message }; }
+        // what is held is said in fixed words, not in the model's
+        const say = (result as { say?: string } | null)?.say;
+        if (say) return say;
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
       }
     }
@@ -218,9 +233,7 @@ export class Chat {
       const minutes = /8\s*(h|시간|小时)/.test(t) ? 480 : /4\s*(h|시간|小时)/.test(t) ? 240 : /2\s*(h|시간|小时)/.test(t) ? 120 : /30/.test(t) ? 30 : 60;
       const r = await this.run('open_hold', { asset, side, size_usdt: Number.isFinite(size) ? size : 100, minutes }) as any;
       if (r.error) throw new Error(r.error);
-      return { en: `Held: pay ${r.youPay}, receive ${r.youReceive}, for ${minutes} minutes. The most it can cost you is ${r.askingFeeAtMost}.`,
-        ko: `가격을 잡아 두었어요: ${r.youPay} → ${r.youReceive}, ${minutes}분 동안. 최대 비용은 ${r.askingFeeAtMost}예요.`,
-        zh: `价格已冻住：付 ${r.youPay}，得 ${r.youReceive}，保留 ${minutes} 分钟，最多花 ${r.askingFeeAtMost}。` }[lang];
+      return r.say;
     }
     if (/only|만 |只/.test(t) && asset) {
       await this.run('propose_settings', { assets: ASSETS.filter(a => (a === 'WBTC' && /btc|비트|比特/.test(t)) || (a === 'WETH' && /eth|이더|以太/.test(t)) || (a === 'WHSK' && /hsk/.test(t))) });

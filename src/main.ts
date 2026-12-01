@@ -38,6 +38,9 @@ if (mode === 'watch') {
 const port = Number(flag('port') ?? process.env.PORT ?? 8801);
 console.log('Starting a private fork of HSK Chain mainnet (needs Foundry\'s anvil) ...');
 const fork = await startFork({ port: Number(flag('anvil') ?? 8745) });
+// a person in Seoul sleeps at night: --ahead 5 starts the fork's clock five hours ahead
+const ahead = Number(flag('ahead') ?? 0);
+if (ahead > 0) await fork.jump(ahead * 3600);
 const engine = new Engine(fork);
 const llm = loadLlm();
 let lang: Lang = 'en';

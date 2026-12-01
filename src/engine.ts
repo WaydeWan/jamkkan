@@ -174,6 +174,7 @@ export class Engine {
     if (Date.now() - this.lastVol > 300_000) { this.vols = await this.feeds.vols(); this.lastVol = Date.now(); }
     this.refs = await this.feeds.references();
     this.market = await readMarkets(this.fork.client, this.settings.sizeUsdt, this.refs);
+    this.decideAll();
     this.changed();
   }
 
@@ -220,18 +221,24 @@ export class Engine {
     });
   }
 
-  async tick() {
-    await this.refreshMarket();
-    await this.watchHolds();
-    const now = this.fork.now();
+  /** A decision for every market and direction, as fresh as the prices next to it. */
+  private decideAll() {
     const candidates: { asset: Asset; side: Side; d: Decision }[] = [];
     for (const asset of ASSETS) {
       for (const side of ['buy', 'sell'] as const) {
         const d = this.consider(asset, side);
-        this.decisions[`${asset}:${side}`] = { ...d, at: now };
+        this.decisions[`${asset}:${side}`] = { ...d, at: this.fork.now() };
         if (d.choice !== 'skip') candidates.push({ asset, side, d });
       }
     }
+    return candidates;
+  }
+
+  async tick() {
+    await this.refreshMarket();
+    await this.watchHolds();
+    const now = this.fork.now();
+    const candidates = this.decideAll();
     if (this.busy) return;
     await this.opening(() => this.adopt()).catch(error => this.problem(error));
     if (this.paused || this.busy) return;

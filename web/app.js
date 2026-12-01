@@ -260,7 +260,7 @@ document.addEventListener('click', async e => {
     else if (d.jump) { b.disabled = true; await post('/api/demo', { action: 'jump', minutes: Number(d.jump) }); b.disabled = false; }
     else if (d.last) {
       const c = S.cards.filter(x => x.status === 'open').at(-1);
-      if (c) { b.disabled = true; await post('/api/demo', { action: 'jump', minutes: Math.max(0.1, (c.expiry - now()) / 60 - 1.2) }); b.disabled = false; }
+      if (c) { b.disabled = true; await post('/api/demo', { action: 'jump', minutes: Math.max(0.1, (c.answerBy - now()) / 60 + 0.2) }); b.disabled = false; }
     }
     else if (d.pause) await post('/api/pause', { paused: d.pause === '1' });
     else if (d.prop) await post('/api/proposal', { id: Number(d.prop), apply: d.apply === '1' });
