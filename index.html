@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jamkkan 잠깐: hold the price, then ask a person</title>
+<meta name="description" content="An AI trading agent for HSKSwap on HSK Chain that cannot spend your money. It can only hold the price and ask you.">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div class="tape" aria-hidden="true"></div>
+<header><a class="brand" href="./"><img src="logo.svg" alt="" width="42" height="42"><b>잠깐 Jamkkan</b></a>
+  <nav><a href="https://github.com/WaydeWan/jamkkan" data-t="code"></a><span class="langs"><button data-lang="en">EN</button><button data-lang="ko">한국어</button><button data-lang="zh">中文</button></span></nav></header>
+<main>
+  <section class="hero"><h1 data-t="h1"></h1><p data-t="lead"></p></section>
+  <section id="video"></section>
+  <section class="panel"><div class="head"><h2 data-t="live"></h2><span id="stamp"></span></div><p class="sub" id="who"></p><div id="rows"></div><p class="fine" data-t="liveFine"></p></section>
+  <section class="three"><div class="box y"><b data-t="yes"></b><p data-t="yesP"></p></div><div class="box"><b data-t="no"></b><p data-t="noP"></p></div><div class="box"><b data-t="silence"></b><p data-t="silenceP"></p></div></section>
+  <section class="panel"><h2 data-t="cost"></h2><p class="sub" data-t="costSub"></p><div class="scroll"><table id="cost"></table></div></section>
+  <section class="panel"><h2 data-t="replay"></h2><p class="sub" data-t="replaySub"></p><div class="three nums"><div class="box"><small data-t="r1"></small><b>0.105% → <i>0.082%</i></b></div><div class="box"><small data-t="r2"></small><b>0.56% → <i>0.35%</i></b></div><div class="box y"><small data-t="r3"></small><b>2.98% → <i>0.87%</i></b></div></div><p class="fine" data-t="replayFine"></p></section>
+  <section class="panel"><h2 data-t="can"></h2><div class="scroll"><table id="can"></table></div></section>
+</main>
+<footer data-t="foot"></footer>
+<script type="module" src="site.js"></script>
+</body>
+</html>

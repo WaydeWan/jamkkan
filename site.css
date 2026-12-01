@@ -1,0 +1,26 @@
+:root { --paper: #fffbef; --card: #fff; --ink: #17130a; --soft: #6d6552; --hair: #e7dfc8; --sign: #ffc400; --sign-soft: #fff1bd; --good: #0b6e5f; --bad: #b8371f; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 17px/1.5 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+html:lang(ko) body { word-break: keep-all; }
+.tape { height: 14px; background: repeating-linear-gradient(-45deg, #17130a 0 16px, #ffc400 16px 32px); }
+header, main, footer { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+header { display: flex; justify-content: space-between; align-items: center; padding-top: 16px; gap: 16px; flex-wrap: wrap; }
+.brand { display: flex; gap: 12px; align-items: center; color: inherit; text-decoration: none; } .brand b { font-size: 23px; font-weight: 800; letter-spacing: -.3px; }
+nav { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; } nav a { color: inherit; font-weight: 650; }
+.langs { display: flex; border: 1.5px solid var(--ink); border-radius: 99px; overflow: hidden; } .langs button { border: 0; background: #fff; padding: 5px 13px; font: inherit; font-size: 14px; cursor: pointer; } .langs button[aria-pressed=true] { background: var(--ink); color: #fff; }
+.hero { padding: 62px 0 34px; } h1 { font-size: clamp(34px, 5.4vw, 60px); line-height: 1.07; letter-spacing: -1.2px; font-weight: 800; max-width: 900px; } .hero p { font-size: 20px; color: #4d4636; max-width: 780px; margin-top: 18px; }
+.panel { background: var(--card); border: 1.5px solid var(--ink); border-radius: 22px; padding: 22px 26px 24px; margin: 22px 0; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; } #stamp { color: var(--soft); font-size: 14.5px; }
+h2 { font-size: 23px; font-weight: 800; letter-spacing: -.3px; } .sub { color: var(--soft); margin: 3px 0 14px; } .fine { color: var(--soft); font-size: 14.5px; margin-top: 12px; }
+.row { display: grid; grid-template-columns: 130px 1fr 1fr; gap: 14px; padding: 13px 0; border-top: 1.5px solid var(--hair); align-items: stretch; } .row:first-child { border: 0; padding-top: 0; }
+.row > div:first-child b { font-size: 20px; font-weight: 800; display: block; } .row small { color: var(--soft); font-size: 14px; }
+.side { border: 1.5px solid var(--hair); border-radius: 16px; padding: 11px 15px; } .side.hold { background: var(--sign-soft); border-color: var(--ink); } .side.ask { background: #eff5fb; border-color: #9db7d3; }
+.side .r { display: flex; justify-content: space-between; gap: 10px; font-weight: 750; } .side p { color: var(--soft); font-size: 14.5px; line-height: 1.4; } .side .c { font-weight: 800; } .up { color: var(--good); } .down { color: var(--bad); }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 22px 0; } .box { background: #fff; border: 1.5px solid var(--ink); border-radius: 22px; padding: 18px 22px; } .box.y { background: var(--sign-soft); } .box > b { font-size: 27px; font-weight: 800; letter-spacing: -.5px; } .box p { color: #4d4636; }
+.nums { margin: 0; } .nums .box { border-radius: 16px; padding: 13px 17px; } .nums .box b { font-size: 23px; } .nums small { display: block; color: var(--soft); } .nums i { font-style: normal; color: var(--good); }
+.scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 16px; } th, td { padding: 9px 12px; border-bottom: 1.5px solid var(--hair); text-align: right; white-space: nowrap; } th:first-child, td:first-child { text-align: left; } th { color: var(--soft); font-weight: 600; font-size: 14.5px; } td { font-weight: 650; } #can td:first-child { white-space: normal; min-width: 260px; font-weight: 500; } #can td, #can th { text-align: center; } #can td:first-child, #can th:first-child { text-align: left; } .x { color: var(--bad); font-weight: 800; }
+#video { aspect-ratio: 16 / 9; border: 1.5px solid var(--ink); border-radius: 22px; overflow: hidden; background: #000; } #video:empty { display: none; } #video iframe { width: 100%; height: 100%; border: 0; display: block; }
+footer { color: var(--soft); font-size: 14.5px; padding: 8px 24px 40px; }
+@media (max-width: 820px) { .three { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } .hero { padding: 38px 0 20px; } }
+
+html:lang(zh-CN) body { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif; }
