@@ -33,6 +33,7 @@ abstract contract Fixture is TestBase {
         HoldDesk.Limits memory l = HoldDesk.Limits({
             maxHoldUsdt: 1_000e6,
             maxOpenUsdt: 5_000e6,
+            maxDailyUsdt: 50_000e6,
             maxWindow: 8 hours,
             minFeeBpsPerHour: 3,
             maxHoldsPerTrader: 5
@@ -394,6 +395,24 @@ contract HoldDeskTest is Fixture {
         vm.prank(stranger);
         vm.expectRevert(HoldDesk.DeskFull.selector);
         desk.open(q, sig, 0);
+
+        // letting go frees exposure but not the day's volume, so a stolen pricing key cannot churn the desk
+        for (uint256 id = 1; id <= 5; id++) {
+            vm.prank(trader);
+            desk.letGo(id);
+        }
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 5_050e6, 8 hours, 3, 5));
+        vm.prank(stranger);
+        vm.expectRevert(HoldDesk.DailyVolume.selector);
+        desk.open(q, sig, 0);
+        uint256 tomorrow = 1_800_000_000 + 1 days;
+        vm.warp(tomorrow);
+        q.deadline = uint40(tomorrow + 60);
+        sig = _signed(q);
+        vm.prank(stranger);
+        desk.open(q, sig, 0);
+        assertEq(desk.volumeToday(), 100e6, "a new day starts at zero");
     }
 
     function testCannotHoldMoreThanTheInventory() public {
@@ -629,7 +648,12 @@ contract HoldDeskTest is Fixture {
         vm.startPrank(owner);
         vm.expectRevert(HoldDesk.BadMarket.selector);
         desk.setMarket(address(weth), address(other), true, 600, 200, 500);
-        desk.setMarket(address(weth), address(pool), false, 600, 200, 500);
+        // the owner cannot make open holds impossible to cash out either
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(weth), address(pool), true, 600, 200, 499);
+        vm.expectRevert(HoldDesk.BadMarket.selector);
+        desk.setMarket(address(weth), address(pool), true, 3600, 200, 500);
+        desk.setMarket(address(weth), address(pool), false, 600, 100, 600);
         vm.stopPrank();
         _expectOpen(_quote(true, 200e6), HoldDesk.MarketClosed.selector);
     }
@@ -654,7 +678,7 @@ contract HoldDeskTest is Fixture {
         desk.proposeOwner(stranger);
         vm.expectRevert(HoldDesk.NotOwner.selector);
         desk.acceptOwner();
-        vm.expectRevert(HoldDesk.NotQuoter.selector);
+        vm.expectRevert(HoldDesk.NotOwner.selector);
         desk.unwind(address(weth), false, 1, 1);
         vm.stopPrank();
         vm.prank(owner);
@@ -668,7 +692,11 @@ contract HoldDeskTest is Fixture {
         vm.startPrank(vm.addr(QUOTER_KEY));
         vm.expectRevert(HoldDesk.NotOwner.selector);
         desk.withdraw(address(usdt), 1);
-        // it may unwind inventory through the pool, the proceeds stay in the desk
+        vm.expectRevert(HoldDesk.NotOwner.selector);
+        desk.unwind(address(weth), false, 0.1e18, 290e6);
+        vm.stopPrank();
+        // the owner may unwind inventory through the pool, the proceeds stay in the desk
+        vm.startPrank(owner);
         uint256 before = usdt.balanceOf(address(desk));
         uint256 out = desk.unwind(address(weth), false, 0.1e18, 290e6);
         assertEq(usdt.balanceOf(address(desk)), before + out, "proceeds stay");
@@ -697,17 +725,20 @@ contract HoldDeskTest is Fixture {
     }
 
     function testBadLimits() public {
-        HoldDesk.Limits memory l = HoldDesk.Limits(0, 1, 60, 0, 1);
+        HoldDesk.Limits memory l = HoldDesk.Limits(0, 1, 1, 60, 0, 1);
         vm.startPrank(owner);
         vm.expectRevert(HoldDesk.BadLimits.selector);
         desk.setLimits(l);
-        l = HoldDesk.Limits(10, 5, 60, 0, 1);
+        l = HoldDesk.Limits(10, 5, 10, 60, 0, 1);
         vm.expectRevert(HoldDesk.BadLimits.selector);
         desk.setLimits(l);
-        l = HoldDesk.Limits(10, 10, 59, 0, 1);
+        l = HoldDesk.Limits(10, 10, 9, 60, 0, 1);
         vm.expectRevert(HoldDesk.BadLimits.selector);
         desk.setLimits(l);
-        l = HoldDesk.Limits(10, 10, 60, 0, 0);
+        l = HoldDesk.Limits(10, 10, 10, 59, 0, 1);
+        vm.expectRevert(HoldDesk.BadLimits.selector);
+        desk.setLimits(l);
+        l = HoldDesk.Limits(10, 10, 10, 60, 0, 0);
         vm.expectRevert(HoldDesk.BadLimits.selector);
         desk.setLimits(l);
         vm.stopPrank();

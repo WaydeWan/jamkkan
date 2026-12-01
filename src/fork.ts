@@ -88,7 +88,7 @@ export async function startFork({ port = 8745, log = false }: { port?: number; l
   const hash = await wallet(rpc, accounts.writer).deployContract({
     abi: deskAbi, bytecode: deskBytecode, account: accounts.writer, chain: hskChain,
     args: [USDT, PERMIT2, accounts.quoter.address, {
-      maxHoldUsdt: usdt(1000), maxOpenUsdt: usdt(5000), maxWindow: 8 * 3600, minFeeBpsPerHour: 1, maxHoldsPerTrader: 6,
+      maxHoldUsdt: usdt(1000), maxOpenUsdt: usdt(5000), maxDailyUsdt: usdt(20_000), maxWindow: 8 * 3600, minFeeBpsPerHour: 1, maxHoldsPerTrader: 6,
     }],
   } as never);
   const desk = (await client.waitForTransactionReceipt({ hash, pollingInterval: 100 })).contractAddress!;

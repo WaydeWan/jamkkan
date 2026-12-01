@@ -77,7 +77,7 @@ contract HoldDeskForkTest is TestBase {
         trader = vm.addr(TRADER_KEY);
         whale = new Whale();
         vm.startPrank(owner);
-        desk = new HoldDesk(USDT, PERMIT2, vm.addr(QUOTER_KEY), HoldDesk.Limits(1_000e6, 10_000e6, 8 hours, 3, 10));
+        desk = new HoldDesk(USDT, PERMIT2, vm.addr(QUOTER_KEY), HoldDesk.Limits(1_000e6, 10_000e6, 20_000e6, 8 hours, 3, 10));
         for (uint256 i; i < 3; i++) desk.setMarket(list[i].asset, list[i].pool, true, 1800, 300, 700);
         vm.stopPrank();
         _deal(USDT, address(desk), 5_000e6);

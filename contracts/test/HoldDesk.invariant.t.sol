@@ -120,7 +120,7 @@ contract Handler is Fixture {
     function unwind(bool buy, uint128 amount) external {
         uint256 max = desk.free(buy ? address(usdt) : address(weth));
         if (max == 0) return;
-        vm.prank(vm.addr(QUOTER_KEY));
+        vm.prank(owner);
         try desk.unwind(address(weth), buy, uint128(bound(amount, 1, max / 5 + 1)), 1) {} catch {}
     }
 

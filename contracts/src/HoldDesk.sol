@@ -58,7 +58,6 @@ interface ISignatureTransfer {
 /// touch purses, fees in reserve, or tokens that are on hold.
 contract HoldDesk {
     error NotOwner();
-    error NotQuoter();
     error NotTrader();
     error NotAllowed();
     error OpeningPaused();
@@ -71,6 +70,7 @@ contract HoldDesk {
     error BadQuote();
     error HoldTooLarge();
     error DeskFull();
+    error DailyVolume();
     error TooManyHolds();
     error FeeTooLow();
     error PurseTooSmall();
@@ -106,6 +106,7 @@ contract HoldDesk {
     struct Limits {
         uint128 maxHoldUsdt;
         uint128 maxOpenUsdt;
+        uint128 maxDailyUsdt;
         uint32 maxWindow;
         uint16 minFeeBpsPerHour;
         uint16 maxHoldsPerTrader;
@@ -187,6 +188,8 @@ contract HoldDesk {
 
     uint256 public holdCount;
     uint256 public openUsdt;
+    uint256 public volumeDay;
+    uint256 public volumeToday;
     uint256 public totalPurses;
     uint256 public reservedFees;
     uint256 public feesEarned;
@@ -265,8 +268,8 @@ contract HoldDesk {
         emit QuoterChanged(next);
     }
 
-    /// @notice Adds a market or changes its guards. The pool of an asset can never change once set, so an open
-    /// hold can always be cashed out where it was opened.
+    /// @notice Adds a market or changes its guards. Once set, the pool and the averaging window of an asset never
+    /// change and its closing guard can only be loosened, so an open hold can always be cashed out as it was opened.
     function setMarket(address asset, address pool, bool enabled, uint32 twapWindow, uint24 maxOpenDevTicks, uint24 maxCloseDevTicks)
         external
         onlyOwner
@@ -280,7 +283,7 @@ contract HoldDesk {
             if (!zero && !(t1 == asset && t0 == address(usdt))) revert BadMarket();
             m.pool = pool;
             m.assetIsToken0 = zero;
-        } else if (m.pool != pool) {
+        } else if (m.pool != pool || m.twapWindow != twapWindow || maxCloseDevTicks < m.maxCloseDevTicks) {
             revert BadMarket();
         }
         if (twapWindow < 60 || twapWindow > 3600 || maxOpenDevTicks == 0 || maxCloseDevTicks == 0) revert BadMarket();
@@ -316,8 +319,7 @@ contract HoldDesk {
     }
 
     /// @notice Sells tokens people let go, or buys asset inventory for sell holds, within the price guard.
-    function unwind(address asset, bool buy, uint128 amountIn, uint128 minOut) external nonReentrant returns (uint256 out) {
-        if (msg.sender != owner && msg.sender != quoter) revert NotQuoter();
+    function unwind(address asset, bool buy, uint128 amountIn, uint128 minOut) external onlyOwner nonReentrant returns (uint256 out) {
         Market memory m = markets[asset];
         if (m.pool == address(0)) revert MarketClosed();
         _checkTwap(m, m.maxOpenDevTicks);
@@ -387,6 +389,12 @@ contract HoldDesk {
         uint256 size = q.buy ? q.amountIn : out;
         if (size > l.maxHoldUsdt || out > type(uint128).max) revert HoldTooLarge();
         if (openUsdt + size > l.maxOpenUsdt) revert DeskFull();
+        // a stolen pricing key can only do a day's volume of harm, inside the price guard
+        uint256 today = block.timestamp / 1 days;
+        uint256 volume = (volumeDay == today ? volumeToday : 0) + size;
+        if (volume > l.maxDailyUsdt) revert DailyVolume();
+        volumeDay = today;
+        volumeToday = volume;
         // fee >= size * bps/h * window, rounded up
         uint256 floor = (size * l.minFeeBpsPerHour * q.window + 35_999_999) / 36_000_000;
         if (q.fee < floor) revert FeeTooLow();
@@ -526,7 +534,10 @@ contract HoldDesk {
     // ------------------------------------------------------------------ internals
 
     function _setLimits(Limits memory next) private {
-        if (next.maxHoldUsdt == 0 || next.maxOpenUsdt < next.maxHoldUsdt || next.maxWindow < 60 || next.maxWindow > 7 days || next.maxHoldsPerTrader == 0) {
+        if (
+            next.maxHoldUsdt == 0 || next.maxOpenUsdt < next.maxHoldUsdt || next.maxDailyUsdt < next.maxHoldUsdt || next.maxWindow < 60
+                || next.maxWindow > 7 days || next.maxHoldsPerTrader == 0
+        ) {
             revert BadLimits();
         }
         limits = next;
