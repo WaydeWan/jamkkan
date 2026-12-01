@@ -2,7 +2,7 @@
 
 **Hold the price, then ask a person.** An AI trading agent for HSKSwap that cannot spend your money. All it can spend is the fee for asking you. Track 1, AI Agent Trading.
 
-*Jamkkan* is what Koreans say to stop somebody for a moment: hold on.
+*Jamkkan* is what Koreans say to stop somebody for a moment: hold on. Live page, read only, on mainnet data: https://waydewan.github.io/jamkkan/
 
 ## The problem
 

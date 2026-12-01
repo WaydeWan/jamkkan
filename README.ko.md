@@ -4,6 +4,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · HSK Chain Horizon Hackathon Seoul, 트랙 1 (AI Agent Trading)
 
+[데모 영상 (3:54)](https://youtu.be/AiI-Ww_vF_c) · [실시간 페이지: 지금이라면 에이전트는 무엇을 할까](https://waydewan.github.io/jamkkan/?lang=ko)
+
 ![페이지: 휴대폰의 홀드, 시장, 돈의 위치](docs/img/page.png)
 
 ## 문제

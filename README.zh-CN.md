@@ -4,6 +4,8 @@
 
 [English](README.md) · [한국어](README.ko.md) · HSK Chain Horizon Hackathon Seoul，赛道 1（AI Agent Trading）
 
+[演示视频（3:54）](https://youtu.be/AiI-Ww_vF_c) · [实时页面：此刻 Agent 会怎么做](https://waydewan.github.io/jamkkan/?lang=zh)
+
 ![页面：手机上的冻价卡片、市场、钱在哪里](docs/img/page.png)
 
 *Jamkkan（잠깐）* 是韩国人让别人停一下时说的话：等一下。
