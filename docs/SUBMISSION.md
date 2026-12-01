@@ -67,4 +67,4 @@ Real: HSKSwap pools, tokens and Permit2 as they are on HSK Chain mainnet (forked
 
 ## Next
 
-Deploy a desk on HSK Chain mainnet with a small writer's fund, the person's own wallet in place of the demo key, push messages, and several desks competing for the same question.
+An audit, a desk on HSK Chain, the person's own wallet in place of the demo key, push messages, and several desks competing for the same question.
