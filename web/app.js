@@ -23,6 +23,8 @@ const mins = m => {
 };
 const left = s => s <= 0 ? '0:00' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+const local = at => { const d = new Date((at + S.settings.clock.utcOffsetMin * 60) * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+
 async function post(path, data) {
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
   const out = await r.json();
@@ -46,7 +48,7 @@ function against(c) {
 function openCard(c) {
   const share = Math.max(0, Math.min(1, (c.expiry - now()) / (c.expiry - c.openedAt))) * 100;
   const held = c.holdId !== null;
-  const busy = sending.has(c.id);
+  const busy = sending.has(c.id) || c.leaving;
   return `<article class="card ${held ? '' : 'plain'}" data-card="${c.id}">
     <div class="strip"><i data-strip="${c.id}" style="width:${share.toFixed(2)}%"></i><span data-left="${c.id}">${t('left', { t: left(c.expiry - now()) })}</span></div>
     <div class="in">
@@ -59,7 +61,7 @@ function openCard(c) {
         ${held ? `<dt>${t('fee')}</dt><dd><span data-fee="${c.id}">${num(c.feeNow ?? c.minFee, 3)}</span> · ${t('feeMax', { x: num(c.fee, 2) })}</dd>` : ''}
       </dl>
       <div class="buttons"><button data-no="${c.id}" ${busy ? 'disabled' : ''}>${held && (c.gainNow ?? 0) >= 0.02 ? t('noGain', { g: num(c.gainNow) }) : t('no')}</button><button class="yes" data-yes="${c.id}" ${busy ? 'disabled' : ''}>${t('yes')}</button></div>
-      <div class="fine">${held ? t('noSay', { x: num(c.fee, 2) }) : t('noHold')}</div>
+      <div class="fine">${c.leaving ? t('leaving') : held ? t('noSay', { x: num(c.fee, 2), t: local(c.answerBy) }) : t('noHold', { m: num(c.yesFee, 3), x: num(c.yesFeeMax, 2) })}</div>
     </div></article>`;
 }
 
@@ -80,7 +82,7 @@ function cards() {
   const markup = (open.length ? open.map(openCard).join('') : `<div class="empty"><b>${t('waiting')}</b>${t('waitingSub')}</div>`) + closed.map(closedCard).join('');
   // the strip and the clock move every second; everything else only when it changes
   const el = $('cards');
-  const key = JSON.stringify([lang, open.map(c => [c.id, c.status, c.holdId, c.price, c.nowPrice?.toFixed(6), c.headline, sending.has(c.id), c.fee, (c.gainNow ?? 0) >= 0.02 && c.gainNow.toFixed(2), S.market.find(m => m.asset === c.asset)?.ref?.mid]), closed.map(c => [c.id, c.status])]);
+  const key = JSON.stringify([lang, open.map(c => [c.id, c.status, c.holdId, c.price, c.nowPrice?.toFixed(6), c.headline, sending.has(c.id), c.leaving, c.fee, (c.gainNow ?? 0) >= 0.02 && c.gainNow.toFixed(2), S.market.find(m => m.asset === c.asset)?.ref?.mid]), closed.map(c => [c.id, c.status])]);
   if (el.dataset.key !== key) { el.dataset.key = key; const top = el.scrollTop; el.innerHTML = markup; el.scrollTop = top; }
 }
 

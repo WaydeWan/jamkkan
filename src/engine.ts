@@ -3,7 +3,7 @@
 import { parseEventLogs } from 'viem';
 import type { Hex } from 'viem';
 import { deskAbi } from './abi.ts';
-import type { Fork } from './fork.ts';
+import type { Fork, Sent } from './fork.ts';
 import { balances } from './fork.ts';
 import { ASSETS, MARKETS, USDT, WINDOWS } from './config.ts';
 import type { Asset, Side } from './config.ts';
@@ -42,8 +42,19 @@ export interface Card {
   minFee: number;
   ratePerHour: number;
   windowMin: number;
+  /** when the question was asked; a hold behind it may be opened later */
+  askedAt: number;
   openedAt: number;
   expiry: number;
+  /** from here on the agent takes a gain if there is no answer */
+  answerBy: number;
+  /** the person has the signature in front of them */
+  signingUntil?: number;
+  /** the person said no while the hold was ahead, and the gain could not be taken yet */
+  leaving?: boolean;
+  /** what holding this price for the time of a signature would cost, for a question without a hold */
+  yesFee?: number;
+  yesFeeMax?: number;
   decision: Decision;
   facts: Record<string, unknown>;
   reason: Hex;
@@ -102,7 +113,6 @@ export class Engine {
   earned = 0;
   openUsdt = 0;
   paused = false;
-  busy = false;
   writer: Writer | null = null;
   listeners = new Set<() => void>();
   private lastAsk = new Map<string, number>();
@@ -112,6 +122,8 @@ export class Engine {
   private timer: NodeJS.Timeout | null = null;
   private lastVol = 0;
   private hands = new Map<number, Promise<unknown>>();
+  private line: Promise<unknown> = Promise.resolve();
+  private inLine = 0;
   private lastError = new Map<string, number>();
   readonly fork: Fork;
   readonly feeds: Feeds;
@@ -134,6 +146,17 @@ export class Engine {
   }
 
   changed() { for (const l of this.listeners) l(); }
+
+  /** Somebody is opening a hold right now. */
+  get busy(): boolean { return this.inLine > 0; }
+
+  /** Holds are opened one after the other, so that two never spend the same budget. */
+  private async opening<T>(work: () => Promise<T>): Promise<T> {
+    this.inLine++;
+    const run = this.line.catch(() => undefined).then(work);
+    this.line = run;
+    try { return await run; } finally { this.inLine--; this.changed(); }
+  }
 
   async start(intervalMs = 4000) {
     await this.refreshMarket();
@@ -209,6 +232,8 @@ export class Engine {
         if (d.choice !== 'skip') candidates.push({ asset, side, d });
       }
     }
+    if (this.busy) return;
+    await this.opening(() => this.adopt()).catch(error => this.problem(error));
     if (this.paused || this.busy) return;
     this.asked = this.asked.filter(t => t > now - 86400);
     candidates.sort((a, b) => value(b.d) - value(a.d));
@@ -268,16 +293,28 @@ export class Engine {
     const now = this.fork.now();
     const { asset, side } = p;
     const card: Card = {
-      id: this.nextCard++, holdId: null, asset, side, status: 'asking', sizeUsdt: p.sizeUsdt, pay: p.pay, receive: p.receive,
+      id: 0, holdId: null, asset, side, status: 'asking', sizeUsdt: p.sizeUsdt, pay: p.pay, receive: p.receive,
       payToken: side === 'buy' ? 'USDT' : asset, receiveToken: side === 'buy' ? asset : 'USDT', price: p.price, exchange: p.exchange, edgeBps: p.edgeBps,
       fee: p.hold.feeUsdt, minFee: p.hold.minFeeUsdt, ratePerHour: p.hold.ratePerHour, windowMin: p.hold.windowMin,
-      openedAt: now, expiry: now + p.hold.windowMin * 60, decision: d, facts: {}, reason: '0x',
+      askedAt: now, openedAt: now, expiry: now + p.hold.windowMin * 60, answerBy: now + p.hold.windowMin * 60, decision: d, facts: {}, reason: '0x',
     };
-    this.setFacts(card, d, p);
+    this.fill(card, d, p);
     return card;
   }
 
-  private setFacts(card: Card, d: Decision, p: Priced) {
+  /** Puts a card on the page. */
+  private place(card: Card) {
+    if (this.cards.includes(card)) return;
+    card.id = this.nextCard++;
+    this.cards.push(card);
+  }
+
+  /** Writes an order's numbers on a card, with the facts whose hash goes on chain. */
+  private fill(card: Card, d: Decision, p: Priced) {
+    Object.assign(card, { price: p.price, pay: p.pay, receive: p.receive, exchange: p.exchange, edgeBps: p.edgeBps, decision: d });
+    const yes = priceHold(p.asset, p.side, p.side === 'buy' ? p.pay : p.receive, WINDOWS[0], p.edgeBps, this.vols[p.asset]);
+    card.yesFee = yes.minFeeUsdt;
+    card.yesFeeMax = yes.feeUsdt;
     card.facts = {
       asset: p.asset, side: p.side, sizeUsdt: p.sizeUsdt, poolPrice: round(p.price), exchangePrice: round(p.exchange), exchanges: p.sources,
       edgeBps: round(p.edgeBps, 1), expectedAnswerMin: round(d.expectedMin, 0), windowMin: p.hold.windowMin, feePerHourBps: round(p.hold.ratePerHour, 2),
@@ -308,73 +345,111 @@ export class Engine {
     if (problem) throw new Refused('desk', SAYS[problem] ?? `The desk refuses it: ${problem}.`);
   }
 
+  /** Holds of the person that are on no card: opened with their own wallet, or while an answer of the node got lost. */
+  private async adopt() {
+    const { fork } = this;
+    const trader = fork.accounts.person.address;
+    const known = this.cards.filter(c => c.status === 'open').length;
+    if (Number(await this.read('openHoldsOf', [trader])) <= known) return;
+    const logs = await fork.client.getContractEvents({ address: fork.desk, abi: deskAbi, eventName: 'Opened', args: { trader }, fromBlock: BigInt(fork.startBlock) } as never) as any[];
+    for (const log of logs) {
+      const id = Number(log.args.id);
+      if (this.cards.some(c => c.holdId === id)) continue;
+      const h = await readHold(fork.client, fork.desk, BigInt(id));
+      const asset = ASSETS.find(a => MARKETS[a].token.toLowerCase() === h.asset.toLowerCase());
+      if (h.status !== 'open' || !asset) continue;
+      const side: Side = h.buy ? 'buy' : 'sell';
+      const pay = h.buy ? fromUsdt(h.price) : fromUnits(asset, h.price);
+      const receive = h.buy ? fromUnits(asset, h.held) : fromUsdt(h.held);
+      const price = h.buy ? pay / receive : receive / pay;
+      const mid = this.refs[asset]?.mid ?? price;
+      const edgeBps = (h.buy ? mid / price - 1 : price / mid - 1) * 1e4;
+      const card: Card = {
+        id: 0, holdId: id, asset, side, status: 'open', sizeUsdt: fromUsdt(h.usdtSize), pay, receive, payToken: h.buy ? 'USDT' : asset, receiveToken: h.buy ? asset : 'USDT',
+        price, exchange: mid, edgeBps, fee: fromUsdt(h.fee), minFee: fromUsdt(h.minFee), ratePerHour: 0, windowMin: Math.round((h.expiry - h.openedAt) / 60),
+        askedAt: h.openedAt, openedAt: h.openedAt, expiry: h.expiry, answerBy: answerBy(h.openedAt, h.expiry), openTx: log.transactionHash, openBlock: Number(log.blockNumber),
+        decision: { choice: 'hold', why: 'worth-it', edgeBps, expectedMin: this.expectedMinutes(), price: null, expectedFeeBps: null, wait: null },
+        facts: {}, reason: log.args.reason,
+      };
+      this.place(card);
+      this.note('adopted', { card: card.id, asset, side });
+    }
+  }
+
   /** True when the person's last two answers were both "no" to this market and direction. */
   private repeated(asset: Asset, side: Side): boolean {
-    const last = this.cards.filter(c => c.answerMin !== undefined).sort((a, b) => a.closedAt! - b.closedAt!).slice(-2);
+    const last = this.cards.filter(c => c.answerMin !== undefined && c.closedAt !== undefined).sort((a, b) => a.closedAt! - b.closedAt!).slice(-2);
     return last.length === 2 && last.every(c => c.asset === asset && c.side === side && c.status !== 'taken');
   }
 
   /** Puts a question in front of the person, with a hold behind it when the hold is worth its fee. */
   async ask(asset: Asset, side: Side, decision: Decision, opts: { sizeUsdt?: number; windowMin?: number; byPerson?: boolean } = {}): Promise<Card | null> {
-    if (this.busy) throw new Refused('busy', 'One moment, another order is being prepared.');
-    this.busy = true;
     const key = `${asset}:${side}`;
-    try {
-      let d = decision;
-      const p = await this.price(asset, side, opts.sizeUsdt ?? this.settings.sizeUsdt, opts.windowMin ?? d.price?.windowMin ?? WINDOWS[0]);
-      if (!opts.byPerson) {
+    return this.opening(async () => {
+      try {
+        await this.refreshMoney();
+        const sizeUsdt = opts.sizeUsdt ?? this.settings.sizeUsdt;
+        let d = decision;
+        let p = await this.price(asset, side, sizeUsdt, opts.windowMin ?? d.price?.windowMin ?? WINDOWS[0]);
         // the decision again, on the price of this moment
-        d = this.consider(asset, side, p.sizeUsdt, p.edgeBps);
-        if (d.choice === 'skip') throw new Refused('gone', 'The advantage was gone when the order was priced.');
-      }
-      const withHold = opts.byPerson || d.choice === 'hold';
-      if (withHold) await this.check(p);
-      const card = this.buildCard(d, p);
-      if (this.writer && !opts.byPerson) {
-        const text = await this.writer.write({ candidate: card, market: this.market, settings: this.settings, repeated: this.repeated(asset, side) }).catch(() => null);
-        if (text && !text.ask) {
-          this.lastAsk.set(key, this.fork.now());
-          this.note('ai-skip', { asset, side, why: text.note });
-          return null;
+        const again = () => {
+          if (opts.byPerson) return;
+          d = this.consider(asset, side, p.sizeUsdt, p.edgeBps);
+          if (d.choice === 'skip') throw new Refused('gone', 'The advantage was gone when the order was priced.');
+        };
+        again();
+        const withHold = () => opts.byPerson || d.choice === 'hold';
+        if (withHold()) await this.check(p);
+        const card = this.buildCard(d, p);
+        if (this.writer && !opts.byPerson) {
+          const text = await this.writer.write({ candidate: card, market: this.market, settings: this.settings, repeated: this.repeated(asset, side) }).catch(() => null);
+          if (text && !text.ask) {
+            this.lastAsk.set(key, this.fork.now());
+            this.note('ai-skip', { asset, side, why: text.note });
+            return null;
+          }
+          // writing takes seconds: everything once more on the price of now
+          const before = p.edgeBps;
+          p = await this.price(asset, side, sizeUsdt, p.hold.windowMin);
+          again();
+          if (withHold()) await this.check(p);
+          this.fill(card, d, p);
+          if (text && Math.abs(p.edgeBps - before) <= 5) { card.headline = text.headline; card.note = text.note; }
         }
-        if (text) { card.headline = text.headline; card.note = text.note; }
+        if (withHold()) await this.openHold(card, p); else this.place(card);
+        this.lastAsk.set(key, this.fork.now());
+        if (!opts.byPerson) this.asked.push(this.fork.now());
+        this.note(card.holdId ? 'hold' : 'ask', { card: card.id, asset, side, edgeBps: round(card.edgeBps, 0) });
+        await this.refreshMoney().catch(() => undefined);
+        return card;
+      } catch (error) {
+        if (!opts.byPerson) this.lastRefused.set(key, this.fork.now());
+        throw error;
       }
-      if (withHold) await this.openHold(card, p);
-      this.lastAsk.set(key, this.fork.now());
-      if (!opts.byPerson) this.asked.push(this.fork.now());
-      this.cards.push(card);
-      this.note(card.holdId ? 'hold' : 'ask', { card: card.id, asset, side, edgeBps: round(card.edgeBps, 0) });
-      await this.refreshMoney();
-      return card;
-    } catch (error) {
-      if (!opts.byPerson) this.lastRefused.set(key, this.fork.now());
-      throw error;
-    } finally {
-      this.busy = false;
-      this.changed();
-    }
+    });
   }
 
   private async openHold(card: Card, p: Priced) {
-    const { fork } = this;
     const [quote, signature] = await this.signedQuote(p);
-    card.openTx = await fork.send('agent', 'open', [quote, signature, card.reason]);
-    const receipt = await fork.client.getTransactionReceipt({ hash: card.openTx });
-    const opened = this.eventIn(receipt.logs, 'Opened');
-    card.holdId = Number(opened.id);
-    card.openBlock = Number(receipt.blockNumber);
-    const h = await readHold(fork.client, fork.desk, BigInt(card.holdId));
-    card.pay = card.side === 'buy' ? fromUsdt(h.price) : fromUnits(card.asset, h.price);
-    card.receive = card.side === 'buy' ? fromUnits(card.asset, h.held) : fromUsdt(h.held);
+    const sent = await this.fork.send('agent', 'open', [quote, signature, card.reason]);
+    // from here on the hold exists: everything the card needs comes from its own event, before anything else can fail
+    const o = this.eventIn(sent.logs, 'Opened');
+    card.openTx = sent.hash;
+    card.openBlock = sent.block;
+    card.holdId = Number(o.id);
+    card.pay = card.side === 'buy' ? fromUsdt(o.price) : fromUnits(card.asset, o.price);
+    card.receive = card.side === 'buy' ? fromUnits(card.asset, o.held) : fromUsdt(o.held);
     card.price = card.side === 'buy' ? card.pay / card.receive : card.receive / card.pay;
-    card.fee = fromUsdt(h.fee);
-    card.minFee = fromUsdt(h.minFee);
+    card.fee = fromUsdt(o.fee);
+    card.minFee = p.hold.minFeeUsdt;
     card.ratePerHour = p.hold.ratePerHour;
     card.windowMin = p.hold.windowMin;
-    card.openedAt = h.openedAt;
-    card.expiry = h.expiry;
+    card.expiry = Number(o.expiry);
+    card.openedAt = card.expiry - p.hold.windowMin * 60;
+    card.answerBy = answerBy(card.openedAt, card.expiry);
     card.status = 'open';
     card.feeNow = card.minFee;
+    this.place(card);
     await this.value(card);
   }
 
@@ -433,13 +508,27 @@ export class Engine {
     card.feeNow = this.feeNow(card);
     await this.value(card);
     if (this.hands.has(card.id)) return;
+    const gain = card.gainNow ?? 0;
+    // the person is looking at the signature: their yes comes first, until the very end
+    const reading = now < (card.signingUntil ?? 0) && card.expiry - now > 30;
     if (now > card.expiry) {
       await this.withCard(card.id, async c => { await this.closeWith(c, 'letGo', [BigInt(c.holdId!)]); this.note('ran-out', { card: c.id, fee: round(c.feePaid!, 3) }); });
-    } else if (card.expiry - now < Math.max(120, Math.min(600, (card.expiry - card.openedAt) * 0.05)) && this.settings.autoCashOut
-      && (card.gainNow ?? 0) >= this.settings.minGainUsdt) {
+    } else if (card.leaving) {
+      // the person said no: the gain if there is one, and nothing more once it is gone for good
+      if (gain >= NO_GAIN_USDT) await this.withCard(card.id, c => this.cashOutNow(c));
+      else if (now >= card.answerBy) await this.withCard(card.id, c => this.letGo(c));
+    } else if (now >= card.answerBy && !reading && this.settings.autoCashOut && gain >= this.settings.minGainUsdt) {
       await this.withCard(card.id, c => this.cashOutNow(c));
     }
   }
+
+  private async letGo(card: Card) {
+    await this.closeWith(card, 'letGo', [BigInt(card.holdId!)]);
+    this.note('no', { card: card.id, fee: round(card.feePaid!, 3) });
+  }
+
+  /** The signature is on the person's screen for two minutes. */
+  signing(card: Card) { card.signingUntil = this.fork.now() + 120; }
 
   /** What the same order costs now, and what a cash-out would bring. */
   private async value(card: Card) {
@@ -461,29 +550,30 @@ export class Engine {
   /** The person said yes to a question without a hold: hold the price first, not worse than the one on their screen,
    * so that they sign exact amounts. */
   async secure(cardId: number): Promise<Card> {
-    return this.withCard(cardId, async card => {
+    return this.withCard(cardId, card => this.opening(async () => {
       if (card.holdId !== null) return card;
+      await this.refreshMoney();
       const p = await this.price(card.asset, card.side, card.sizeUsdt, WINDOWS[0]);
       const worse = card.side === 'buy' ? p.price > card.price * 1.0005 : p.price < card.price * 0.9995;
+      this.fill(card, card.decision, p);
       if (worse) {
-        Object.assign(card, { price: p.price, pay: p.pay, receive: p.receive, exchange: p.exchange, edgeBps: p.edgeBps });
+        // the words belonged to the old price
+        delete card.headline;
+        delete card.note;
         this.changed();
         throw new Refused('moved', 'The price has moved since the question. The card shows the new one: look again before you say yes.');
       }
       await this.check(p);
-      const asked = card.openedAt;
-      this.setFacts(card, card.decision, p);
       await this.openHold(card, p);
       this.note('hold', { card: card.id, asset: card.asset, side: card.side, edgeBps: round(p.edgeBps, 0) });
-      card.answerMin = (this.fork.now() - asked) / 60;
       return card;
-    });
+    }));
   }
 
   /** The person's answer. "yes" needs the person's own signature, made here by the demo wallet. */
   async answer(cardId: number, answer: 'yes' | 'no'): Promise<Card> {
     return this.withCard(cardId, async card => {
-      const minutes = card.answerMin ?? (this.fork.now() - card.openedAt) / 60;
+      const minutes = (this.fork.now() - card.askedAt) / 60;
       if (answer === 'no') {
         if (card.holdId === null) {
           card.status = 'declined';
@@ -493,15 +583,18 @@ export class Engine {
         } else {
           await this.value(card);
           card.answerMin = minutes;
-          // "no" means the tokens are not wanted; what the hold has gained is still the person's
-          if ((card.gainNow ?? 0) < NO_GAIN_USDT || !await this.cashOutNow(card).then(() => true, () => false)) {
-            await this.closeWith(card, 'letGo', [BigInt(card.holdId)]);
-            this.note('no', { card: card.id, fee: round(card.feePaid!, 3) });
+          // "no" means the tokens are not wanted; what the hold has gained is still the person's. It is never dropped
+          // while it is ahead: if the gain cannot be taken now, the hold stays open and the agent keeps trying.
+          if ((card.gainNow ?? 0) < NO_GAIN_USDT) await this.letGo(card);
+          else if (!await this.cashOutNow(card).then(() => true, () => false)) {
+            card.leaving = true;
+            this.note('no-wait', { card: card.id });
           }
         }
         this.answers.push(minutes);
         return card;
       }
+      if (card.leaving) throw new Error('You said no to this one; the agent is taking its gain');
       if (card.holdId === null) throw new Error('Open the hold first');
       await this.value(card);
       const request = await this.takeRequest(card);
@@ -534,9 +627,8 @@ export class Engine {
   }
 
   private async closeWith(card: Card, functionName: string, args: readonly unknown[]) {
-    const tx = await this.fork.send('agent', functionName, args);
-    const { logs } = await this.fork.client.getTransactionReceipt({ hash: tx });
-    this.book(card, CLOSES[functionName], this.eventIn(logs, CLOSES[functionName]), tx);
+    const sent: Sent = await this.fork.send('agent', functionName, args);
+    this.book(card, CLOSES[functionName], this.eventIn(sent.logs, CLOSES[functionName]), sent.hash);
   }
 
   /** Books what the contract's own event says, whoever caused it. */
@@ -615,6 +707,10 @@ const SAYS: Record<string, string> = {
   MarketClosed: 'The desk does not trade this market now.',
   OpeningPaused: 'The desk is not opening holds now.',
 };
+
+/** When the agent takes a gain nobody answered for: some minutes before the end, at a moment only the agent knows, so that
+ * nobody can wait for it and push the pool. */
+const answerBy = (openedAt: number, expiry: number): number => expiry - 150 - (expiry - openedAt) * (0.02 + 0.06 * Math.random());
 
 const value = (d: Decision): number => d.choice === 'hold' ? (d.wait?.weighted ?? 0) - (d.expectedFeeBps ?? 0) : -1e6 + d.edgeBps;
 export const round = (x: number, digits = 6): number => Number(x.toFixed(digits));

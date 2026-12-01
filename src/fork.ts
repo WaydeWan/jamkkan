@@ -21,6 +21,9 @@ export function anvilPath(): string {
   return existsSync(local) ? local : 'anvil';
 }
 
+/** A transaction that is mined, with its events. */
+export interface Sent { hash: Hex; logs: readonly unknown[]; block: number }
+
 export interface Fork {
   rpc: string;
   client: PublicClient;
@@ -31,7 +34,7 @@ export interface Fork {
   now(): number;
   jump(seconds: number): Promise<void>;
   trade(asset: Asset, side: Side, usdtSize: number): Promise<Hex>;
-  send(from: keyof Fork['accounts'], functionName: string, args: readonly unknown[]): Promise<Hex>;
+  send(from: keyof Fork['accounts'], functionName: string, args: readonly unknown[]): Promise<Sent>;
   /** runs the call without sending it and returns the revert reason, or null when it would work */
   tryCall(from: keyof Fork['accounts'], functionName: string, args: readonly unknown[]): Promise<string | null>;
 }
@@ -72,12 +75,12 @@ export async function startFork({ port = 8745, log = false }: { port?: number; l
 
   const lines = new Map<Address, Promise<unknown>>();
   /** One transaction at a time per key, so that two never use the same nonce. */
-  function tx(account: PrivateKeyAccount, address: Address, abi: any, functionName: string, args: readonly unknown[]): Promise<Hex> {
+  function tx(account: PrivateKeyAccount, address: Address, abi: any, functionName: string, args: readonly unknown[]): Promise<Sent> {
     const run = (lines.get(account.address) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const hash = await wallet(rpc, account).writeContract({ address, abi, functionName, args, account, chain: hskChain } as never);
       const receipt = await client.waitForTransactionReceipt({ hash, pollingInterval: 100 });
       if (receipt.status !== 'success') throw new Error(`${functionName} reverted`);
-      return hash;
+      return { hash, logs: receipt.logs, block: Number(receipt.blockNumber) };
     });
     lines.set(account.address, run);
     return run;
@@ -141,10 +144,11 @@ export async function startFork({ port = 8745, log = false }: { port?: number; l
       const { token } = MARKETS[asset];
       const [tokenIn, tokenOut] = side === 'buy' ? [USDT, token] : [token, USDT];
       const amountIn = side === 'buy' ? usdt(usdtSize) : units(asset, usdtSize / await assetPrice(asset));
-      return tx(other, ROUTER, routerAbi, 'exactInputSingle', [{
+      const sent = await tx(other, ROUTER, routerAbi, 'exactInputSingle', [{
         tokenIn, tokenOut, fee: POOL_FEE, recipient: other.address, deadline: BigInt(Math.floor(Date.now() / 1000 + offset) + 3600), amountIn,
         amountOutMinimum: 0n, sqrtPriceLimitX96: 0n,
       }]);
+      return sent.hash;
     },
     send: (from, functionName, args) => tx(accounts[from], desk, deskAbi, functionName, args),
     async tryCall(from, functionName, args) {

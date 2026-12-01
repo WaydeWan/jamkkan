@@ -184,6 +184,19 @@ contract EvilPool {
     }
 }
 
+/// @notice Clears a hold that has run out, from inside somebody else's swap.
+contract Closer {
+    uint256 private immutable id;
+
+    constructor(uint256 id_) {
+        id = id_;
+    }
+
+    function poke(address desk) external {
+        HoldDesk(desk).letGo(id);
+    }
+}
+
 /// @notice Pretends to be the pool while a swap runs.
 contract Intruder {
     function poke(address desk) external {
@@ -429,6 +442,11 @@ contract HoldDeskTest is Fixture {
         sig = _signed(q);
         vm.prank(agent);
         desk.open(q, sig, 0);
+
+        // rounded up
+        q = _quote(true, 200e6 + 1);
+        q.minFee = 20_000;
+        _expectOpen(q, HoldDesk.FeeTooLow.selector);
     }
 
     function testBadQuotes() public {
@@ -636,6 +654,23 @@ contract HoldDeskTest is Fixture {
         assertEq(used, 1_400e6 - 300e6 - 100e6, "400 minus the 300 that may have drained already");
         (used,) = desk.volumeOf(trader);
         assertEq(used, 0, "the trader's own meter");
+    }
+
+    function testNewLimitsDoNotSpeedUpGivingBack() public {
+        uint256 t0 = 1_800_000_000;
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 4_000e6, 4_000e6, 5 minutes, 8 hours, 3, 1, 10));
+        usdt.mint(trader, 100_000e6);
+        uint256[4] memory ids;
+        for (uint256 i; i < 4; i++) ids[i] = _openAt(t0, 1_000e6);
+        vm.warp(t0 + 1);
+        vm.prank(owner);
+        desk.setLimits(HoldDesk.Limits(1_000e6, 5_000e6, 1_000e6, 1_000e6, 5 minutes, 8 hours, 3, 1, 10));
+        for (uint256 i; i < 4; i++) {
+            vm.prank(trader);
+            desk.take(ids[i]);
+        }
+        _expectOpenAt(t0 + 1, 100e6); // the old holds still count against the new, smaller limit
     }
 
     function testOneTraderCannotUseUpEverybodysDay() public {
@@ -880,10 +915,48 @@ contract HoldDeskTest is Fixture {
         vm.prank(agent);
         vm.expectRevert(HoldDesk.TwapDeviation.selector);
         desk.cashOut(id, 0);
+        // the sale itself counts too
+        pool.setTicks(-450, 0);
+        pool.setTickPerSwap(-51);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 0);
         // above the average is good for the trader, however far
         pool.setTicks(5_000, 0);
         vm.prank(agent);
         desk.cashOut(id, 1e6);
+    }
+
+    /// Whoever wants the gain to run out (the desk's owner would keep it) cannot do it by pushing the pool at the end.
+    function testInTheLastTwoMinutesALowPriceBeatsNone() public {
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(800);
+        pool.setTicks(-5_000, 0);
+        uint256 expiry = _hold(id).expiry;
+        vm.warp(expiry - 2 minutes - 1);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 0);
+        vm.warp(expiry - 2 minutes);
+        pool.setTooOld(true); // the average is not even needed
+        vm.prank(agent);
+        assertGe(desk.cashOut(id, 1e6), 1e6, "gain");
+    }
+
+    function testACashOutWithoutAGainIsNone() public {
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(800);
+        uint256 snap = vm.snapshotState();
+        vm.prank(agent);
+        uint256 gain = desk.cashOut(id, 0);
+        vm.revertToState(snap);
+        pool.setShort(gain); // exactly the price comes back
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.NoGain.selector);
+        desk.cashOut(id, 0);
+        pool.setShort(gain - 1);
+        vm.prank(agent);
+        assertEq(desk.cashOut(id, 0), 1, "the smallest gain there is");
     }
 
     function testAgentCannotBuyBackMuchAboveTheAverage() public {
@@ -1043,13 +1116,36 @@ contract HoldDeskTest is Fixture {
     }
 
     function testPoolThatForgetsToAskIsRefused() public {
-        pool.setCheat(true); // tokens for free are not an order that was filled
-        _expectOpen(_quote(true, 200e6), HoldDesk.PriceMoved.selector);
+        uint256 id = _open(false, 0.05e18);
+        pool.movePrice(-800);
+        pool.setCheat(true); // it could ask for the money later
+        _expectOpen(_quote(true, 200e6), HoldDesk.BadCallback.selector);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.BadCallback.selector);
+        desk.cashOut(id, 0);
     }
 
     function testPoolCannotReenter() public {
+        uint256 id = _open(true, 200e6);
+        pool.movePrice(800);
         pool.setReenter(true);
         _expectOpen(_quote(true, 200e6), HoldDesk.Reentrancy.selector);
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.Reentrancy.selector);
+        desk.cashOut(id, 0);
+        vm.prank(owner);
+        vm.expectRevert(HoldDesk.Reentrancy.selector);
+        desk.unwind(address(weth), false, 0.1e18, 1);
+    }
+
+    function testNobodyClosesAHoldWhileASwapRuns() public {
+        uint256 old = _open(true, 100e6);
+        vm.warp(_hold(old).expiry + 1);
+        // anybody may clear it now, but not from inside the desk's own swap
+        pool.setMiddle(address(new Closer(old)));
+        HoldDesk.Quote memory q = _quote(true, 200e6);
+        q.deadline = uint40(_hold(old).expiry + 60);
+        _expectOpen(q, HoldDesk.Reentrancy.selector);
     }
 
     /// The first version let its owner empty the desk with a pool and a token of their own: purses, reserved fees and

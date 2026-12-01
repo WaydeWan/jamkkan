@@ -59,9 +59,9 @@ export function serve(engine: Engine, chat: Chat, { port, onLang }: { port: numb
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('content-security-policy', "frame-ancestors 'none'");
     res.setHeader('x-content-type-options', 'nosniff');
-    const url = new URL(req.url ?? '/', 'http://localhost');
     const reply = (code: number, value: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(json(value)); };
     try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
       // another name that points to this computer is another site
       if (!hosts.includes(req.headers.host ?? '')) return reply(403, { error: 'other host' });
       if (url.pathname === '/api/state') return reply(200, JSON.parse(snapshot()));
@@ -82,6 +82,7 @@ export function serve(engine: Engine, chat: Chat, { port, onLang }: { port: numb
           case '/api/preview': {
             // what will be signed, with its exact amounts; a question without a hold gets one first, at the price on the screen
             const card = await engine.secure(Number(b.card));
+            engine.signing(card);
             const request = await engine.takeRequest(card);
             const data = takeTypedData(request);
             return reply(200, { card, typedData: data, digest: hashTypedData(data) });

@@ -175,6 +175,8 @@ contract HoldDesk {
     uint160 private constant MIN_SQRT = 4295128739;
     uint160 private constant MAX_SQRT = 1461446703485210103287273052203988822378723970342;
     uint24 public constant POOL_FEE = 3000;
+    /// @dev Before this time is left the agent may not cash out far below the average; after it a low price beats none.
+    uint256 private constant LAST_MINUTES = 2 minutes;
     /// @dev HSK Chain makes a block every two seconds; a pool writes at most one price a block.
     uint256 private constant BLOCK_SECONDS = 2;
     uint256 private constant HALF_ORDER = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
@@ -199,6 +201,7 @@ contract HoldDesk {
     address public quoter;
     bool public openingPaused;
     Limits public limits;
+    uint256 public limitsSetAt;
 
     mapping(address asset => Market) public markets;
     mapping(address trader => Purse) public purses;
@@ -502,14 +505,17 @@ contract HoldDesk {
     /// @notice Turns a hold that is worth more than its price into USDT without the trader's money: the held
     /// tokens are traded back on HSKSwap, the desk gets its price, the trader's purse gets the difference.
     /// The agent cannot do it at a price much worse for the trader than the average, so a stolen agent key gets
-    /// little out of pushing the pool. The trader sets `minGain` and needs no guard.
+    /// little out of pushing the pool; in the last two minutes it can, so that nobody can make a gain run out by
+    /// pushing the pool then. The trader sets `minGain` and needs no guard.
     function cashOut(uint256 id, uint256 minGain) external nonReentrant returns (uint256 gain) {
         Hold storage h = _liveHold(id);
         Market memory m = markets[h.asset];
+        bool guarded;
+        int24 average;
         if (msg.sender != h.trader) {
             if (!_isAgent(h.trader)) revert NotAllowed();
-            // a buy hold sells the asset, a sell hold buys it back
-            if (_worse(m, !h.buy, _average(m)) > int24(m.maxCloseDevTicks)) revert TwapDeviation();
+            guarded = block.timestamp + LAST_MINUTES < h.expiry;
+            if (guarded) average = _average(m);
         }
         (, address tokenOut) = _tokens(h);
         uint256 feePaid = _close(h, Status.CashedOut, tokenOut);
@@ -522,6 +528,8 @@ contract HoldDesk {
             gain = h.held - usdtIn;
         }
         if (gain < minGain || gain == 0) revert NoGain();
+        // a buy hold sold the asset, a sell hold bought it back
+        if (guarded && _worse(m, !h.buy, average) > int24(m.maxCloseDevTicks)) revert TwapDeviation();
         purses[h.trader].balance += uint128(gain);
         totalPurses += gain;
         emit CashedOut(id, h.trader, gain, feePaid);
@@ -572,6 +580,7 @@ contract HoldDesk {
             revert BadLimits();
         }
         limits = next;
+        limitsSetAt = block.timestamp;
         emit LimitsSet(next);
     }
 
@@ -640,8 +649,8 @@ contract HoldDesk {
         openHoldsOf[h.trader] -= 1;
         reservedFees -= h.fee;
         feesEarned += due;
-        if (status != Status.LetGo) {
-            // the desk has its money back, so the hold no longer counts
+        if (status != Status.LetGo && h.openedAt >= limitsSetAt) {
+            // the desk has its money back, so the hold no longer counts (under new limits older holds still do)
             _giveBack(volume, h.usdtSize, h.openedAt, limits.maxDailyUsdt);
             _giveBack(volumeOf[h.trader], h.usdtSize, h.openedAt, limits.maxTraderDailyUsdt);
         }
@@ -691,9 +700,8 @@ contract HoldDesk {
         _payToken = tokenIn;
         _payMax = maxIn;
         IUniswapV3Pool(m.pool).swap(address(this), zeroForOne, amount, zeroForOne ? MIN_SQRT + 1 : MAX_SQRT - 1, "");
-        _swapPool = address(0);
-        _payToken = address(0);
-        _payMax = 0;
+        // the pool has asked for its payment, and cannot ask again
+        if (_payToken != address(0)) revert BadCallback();
         // what really moved, not what the pool says
         amountIn = inBefore - IERC20(tokenIn).balanceOf(address(this));
         amountOut = IERC20(tokenOut).balanceOf(address(this)) - outBefore;

@@ -360,6 +360,26 @@ contract HoldDeskForkTest is TestBase {
         desk.cashOut(id, fair * 9 / 10);
     }
 
+    function testForkPushingThePoolAtTheEndDoesNotMakeTheGainRunOut() public {
+        _fork();
+        M memory m = list[1];
+        uint256 id = _open(m.asset, true, 100e6, 1);
+        bool usdtFirst = IUniswapV3Pool(m.pool).token0() == USDT;
+        whale.trade(m.pool, usdtFirst, 6_000e6); // the hold is well ahead
+        _pass(4 hours - 10 minutes);
+        whale.trade(m.pool, !usdtFirst, 1.4e18); // somebody pushes the price down for the last minutes
+        vm.prank(agent);
+        vm.expectRevert(HoldDesk.TwapDeviation.selector);
+        desk.cashOut(id, 1);
+        for (uint256 i; i < 240; i++) _pass(2);
+        whale.trade(m.pool, usdtFirst, 2_000e6); // back, so that the average does not get used to it
+        _pass(10);
+        whale.trade(m.pool, !usdtFirst, 1.4e18);
+        assertTrue(_hold(id).expiry - clock <= 2 minutes, "the last two minutes");
+        vm.prank(agent);
+        assertTrue(desk.cashOut(id, 1) > 1e6, "less than it was, but not nothing");
+    }
+
     /// What a stolen pricing key is worth, with the limits of script/Deploy.s.sol: push the pool to the edge of the
     /// band, sell the desk's money into it at that price, drop the hold, pull the pool back.
     function testForkStolenPricingKeyWorstCase() public {

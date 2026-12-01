@@ -19,6 +19,7 @@ import { DEFAULTS } from '../src/settings.ts';
 
 const on = process.env.JAMKKAN_FORK === '1';
 let fork: Fork;
+let send: Fork['send'];
 let engine: Engine;
 let chat: Chat;
 const mids: Record<Asset, number> = { WHSK: 1, WETH: 1, WBTC: 1 };
@@ -44,6 +45,7 @@ async function edge(asset: Asset, side: Side, bps: number) {
 before(async () => {
   if (!on) return;
   fork = await startFork({ port: 8755 });
+  send = fork.send;
   engine = new Engine(fork, feeds);
   engine.paused = true;         // the tests press the buttons
   chat = new Chat(engine, null);
@@ -54,8 +56,12 @@ before(async () => {
 after(() => { if (on) fork.stop(); });
 
 async function fresh() {
-  for (const c of engine.cards.filter(x => x.closedAt === undefined)) await engine.answer(c.id, 'no').catch(() => undefined);
-  engine.settings = { ...DEFAULTS, clock: { ...DEFAULTS.clock }, feeBudgetPerDay: 20 };
+  fork.send = send;
+  for (const c of engine.cards.filter(x => x.closedAt === undefined)) {
+    await engine.answer(c.id, 'no').catch(() => undefined);
+    if (c.closedAt === undefined && c.holdId !== null) { await fork.jump(Math.max(1, c.expiry - fork.now() + 2)); await engine.tick(); }
+  }
+  engine.settings = { ...DEFAULTS, clock: { utcOffsetMin: 540, quietFrom: 0, quietTo: 0 }, feeBudgetPerDay: 20 }; // awake, whatever the time on the fork
   engine.writer = null;
   engine.paused = true;
   engine.answers = [];
@@ -131,6 +137,55 @@ test('"no" to a hold that is ahead keeps the gain for the person', opt, async ()
   assert.equal(engine.summary().no > 0, true);
 });
 
+test('"no" to a hold that is ahead is never dropped: a failed cash-out is tried again', opt, async () => {
+  await fresh();
+  const { card: id } = await hold('WBTC', 'buy', 60);
+  await fork.trade('WBTC', 'buy', 1200);
+  let failing = true;
+  fork.send = async (from, fn, args) => { if (fn === 'cashOut' && failing) throw new Error('NoGain'); return send(from, fn, args); };
+  const c = await engine.answer(id, 'no');
+  assert.equal(c.status, 'open');
+  assert.equal(c.leaving, true);
+  await assert.rejects(engine.answer(id, 'yes'), /said no/);
+  await engine.tick();
+  assert.equal(card(id).status, 'open', 'still trying');
+  failing = false;
+  const purse = engine.purse.balance;
+  await engine.tick();
+  assert.equal(card(id).status, 'cashedOut');
+  assert.ok(engine.purse.balance > purse + 1);
+});
+
+test('"no" with a gain that disappears: it is let go only when the time for a gain is over', opt, async () => {
+  await fresh();
+  const { card: id } = await hold('WBTC', 'buy', 60);
+  await fork.trade('WBTC', 'buy', 1200);
+  fork.send = async (from, fn, args) => { if (fn === 'cashOut') throw new Error('NoGain'); return send(from, fn, args); };
+  await engine.answer(id, 'no');
+  await fork.trade('WBTC', 'sell', 1600);
+  await engine.tick();
+  assert.equal(card(id).status, 'open', 'a dip is not the end');
+  await fork.jump(Math.max(1, card(id).answerBy - fork.now() + 2));
+  await engine.tick();
+  assert.equal(card(id).status, 'letGo');
+});
+
+test('the agent takes a gain some minutes before the end, but not while the person is signing', opt, async () => {
+  await fresh();
+  const { card: id } = await hold('WBTC', 'buy', 30);
+  const c = card(id);
+  assert.ok(c.expiry - c.answerBy >= 180 && c.expiry - c.answerBy <= 300, `${c.expiry - c.answerBy} s before the end`);
+  await fork.trade('WBTC', 'buy', 1200);
+  await fork.jump(c.answerBy - fork.now() - 20);
+  await engine.tick();
+  assert.equal(c.status, 'open', 'not yet');
+  engine.signing(c);
+  await fork.jump(60);
+  await engine.tick();
+  assert.equal(c.status, 'open', 'the signature is on the screen');
+  assert.equal((await engine.answer(id, 'yes')).status, 'taken');
+});
+
 test('the agent key cannot take, forge, or empty the purse, the owner cannot bring a pool', opt, async () => {
   await fresh();
   const { card: id } = await hold('WHSK', 'sell');
@@ -164,6 +219,41 @@ test('a hold is never filled worse than the exchanges, even if the pool moves af
   await fork.trade('WETH', 'buy', 30); // a small trade by somebody else is enough
   const card0 = (engine as any).buildCard(engine.consider('WETH', 'buy', 100, p.edgeBps), p);
   await assert.rejects((engine as any).openHold(card0, p), /PriceMoved/);
+});
+
+test('the price is read again after the model wrote, and a market that turned is left alone', opt, async () => {
+  await fresh();
+  await edge('WETH', 'buy', 120);
+  const before = await fork.client.readContract({ address: fork.desk, abi: deskAbi, functionName: 'holdCount' }) as bigint;
+  engine.answers = [240, 240, 240];
+  engine.writer = { write: async () => { mids.WETH *= 0.975; for (const r of Object.values(engine.refs)) r!.at = 0; return { ask: true, headline: 'old', note: 'old' }; } };
+  await assert.rejects(engine.ask('WETH', 'buy', engine.consider('WETH', 'buy')), (e: Error) => e instanceof Refused && /worse than the exchanges/.test(e.message));
+  assert.equal(await fork.client.readContract({ address: fork.desk, abi: deskAbi, functionName: 'holdCount' }), before, 'nothing was opened');
+  // a smaller move: held at the new price, without the old words
+  await edge('WETH', 'buy', 120);
+  engine.writer = { write: async () => { mids.WETH *= 0.998; for (const r of Object.values(engine.refs)) r!.at = 0; return { ask: true, headline: 'old', note: 'old' }; } };
+  const c = (await engine.ask('WETH', 'buy', engine.consider('WETH', 'buy')))!;
+  assert.equal(c.status, 'open');
+  assert.equal(c.headline, undefined);
+  assert.ok(c.edgeBps < 105 && c.edgeBps > 95, String(c.edgeBps));
+  assert.equal((c.facts as any).edgeBps, Number(c.edgeBps.toFixed(1)));
+});
+
+test('a hold whose receipt got lost, or that the person opened alone, comes back as a card', opt, async () => {
+  await fresh();
+  await edge('WETH', 'buy', 80);
+  fork.send = async (from, fn, args) => { const sent = await send(from, fn, args); if (fn === 'open') throw new Error('timeout'); return sent; };
+  await assert.rejects(chat.run('open_hold', { asset: 'WETH', side: 'buy', size_usdt: 50, minutes: 60 }), /timeout/);
+  fork.send = send;
+  await engine.tick();
+  const lost = engine.cards.at(-1)!;
+  assert.equal(lost.status, 'open');
+  assert.equal(lost.asset, 'WETH');
+  assert.ok(Math.abs(lost.pay - 50) < 1e-6 && lost.expiry - lost.openedAt === 3600);
+  assert.equal((await engine.answer(lost.id, 'yes')).status, 'taken');
+  const cards = engine.cards.length;
+  await engine.tick();
+  assert.equal(engine.cards.length, cards, 'once');
 });
 
 test('the hold is the one in the receipt, also when somebody else opens at the same moment', opt, async () => {
@@ -253,11 +343,29 @@ test('yes to a question without a hold: the price on the screen is held first, o
   engine.refs = await feeds.references();
   await assert.rejects(engine.secure(plain.id), (e: Error) => e instanceof Refused && /look again/.test(e.message));
   assert.ok(plain.receive < shown, 'the card shows the new price');
+  assert.equal(plain.headline, undefined);
+  assert.equal((plain.facts as any).poolPrice, Number(plain.price.toFixed(6)));
   const now = plain.receive;
   const held = await engine.secure(plain.id);
   assert.equal(held.status, 'open');
+  assert.equal(held.answerMin, undefined, 'not answered yet');
   assert.ok(held.receive >= now * 0.9995, 'held at the price on the screen');
   assert.equal((await engine.answer(plain.id, 'yes')).status, 'taken');
+});
+
+test('two orders at once do not spend the same budget', opt, async () => {
+  await fresh();
+  await edge('WHSK', 'buy', 60);
+  await edge('WETH', 'buy', 80);
+  const plain = (await engine.ask('WHSK', 'buy', engine.consider('WHSK', 'buy')))!;
+  if (plain.holdId !== null) { await engine.answer(plain.id, 'no'); Object.assign(plain, { holdId: null, status: 'asking', closedAt: undefined, answerMin: undefined, expiry: fork.now() + 1800 }); }
+  assert.ok(plain.yesFee! > 0 && plain.yesFeeMax! >= plain.yesFee!, 'the cost of a yes is on the card');
+  const spent = engine.purse.spentToday;
+  engine.settings = { ...engine.settings, feeBudgetPerDay: spent + 0.05 };
+  const results = await Promise.allSettled([chat.run('open_hold', { asset: 'WETH', side: 'buy', size_usdt: 50, minutes: 60 }), engine.secure(plain.id)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1, JSON.stringify(results.map(r => r.status === 'rejected' ? String(r.reason) : 'ok')));
+  await engine.refreshMoney();
+  assert.ok(engine.purse.spentToday <= spent + 0.05 + 1e-9);
 });
 
 test('two clicks at once close a hold once', opt, async () => {
@@ -304,8 +412,8 @@ test('the chat has no tool that says yes or changes a setting', { skip: !on }, a
 
 test('the page cannot be framed, and other names for this computer are refused', opt, async () => {
   const server = await serve(engine, chat, { port: 8799, onLang: () => undefined });
-  const get = (headers: Record<string, string>, method = 'GET') => new Promise<{ status: number; headers: any }>((ok, no) => {
-    const r = request({ host: '127.0.0.1', port: 8799, path: method === 'GET' ? '/api/state' : '/api/pause', method, headers }, res => { res.resume(); ok({ status: res.statusCode!, headers: res.headers }); });
+  const get = (headers: Record<string, string>, method = 'GET', path = method === 'GET' ? '/api/state' : '/api/pause') => new Promise<{ status: number; headers: any }>((ok, no) => {
+    const r = request({ host: '127.0.0.1', port: 8799, path, method, headers }, res => { res.resume(); ok({ status: res.statusCode!, headers: res.headers }); });
     r.on('error', no);
     r.end(method === 'GET' ? undefined : '{}');
   });
@@ -314,6 +422,8 @@ test('the page cannot be framed, and other names for this computer are refused',
     assert.equal(good.status, 200);
     assert.equal(good.headers['x-frame-options'], 'DENY');
     assert.equal((await get({ host: 'evil.example:8799' })).status, 403);
+    for (const path of ['//', '/\\', '/%', '/%00', '/../../package.json', '/..%2f..%2fpackage.json']) assert.ok((await get({ host: '127.0.0.1:8799' }, 'GET', path)).status >= 400, path);
+    assert.equal((await get({ host: '127.0.0.1:8799' })).status, 200, 'still there after odd addresses');
     assert.equal((await get({ host: '127.0.0.1:8799', origin: 'https://evil.example' }, 'POST')).status, 403);
     assert.equal((await get({ host: '127.0.0.1:8799', origin: 'http://127.0.0.1:8799' }, 'POST')).status, 200);
   } finally {
