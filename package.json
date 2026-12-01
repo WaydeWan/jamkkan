@@ -1,0 +1,20 @@
+{
+  "name": "jamkkan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Hold the price, then ask a person. An AI trading agent for HSKSwap that cannot spend your money, only the fee for asking.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "demo": "node src/main.ts demo",
+    "watch": "node src/main.ts watch",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:contracts": "cd contracts && forge test",
+    "test:fork": "cd contracts && forge test --match-path \"test/fork/*\"",
+    "abi": "node scripts/export-abi.mjs"
+  },
+  "dependencies": {
+    "viem": "2.58.7"
+  }
+}

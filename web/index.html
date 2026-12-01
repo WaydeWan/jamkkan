@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jamkkan 잠깐</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="tape top" aria-hidden="true"></div>
+<header>
+  <div class="brand"><img src="logo.svg" alt="" width="46" height="46"><div><b>잠깐 <span>Jamkkan</span></b><i data-t="tagline"></i></div></div>
+  <div class="head-right">
+    <span class="badge fork" id="fork"></span>
+    <span class="badge" id="model"></span>
+    <nav class="langs" aria-label="Language"><button data-lang="en">EN</button><button data-lang="ko">한국어</button><button data-lang="zh">中文</button></nav>
+  </div>
+</header>
+<main>
+  <section class="col phone-col">
+    <div class="phone">
+      <div class="phone-top"><span id="clock"></span><b>잠깐</b><span id="asleep"></span></div>
+      <div class="phone-body" id="cards"></div>
+      <div class="chat">
+        <div class="turns" id="turns"></div>
+        <form id="say"><input id="text" autocomplete="off" maxlength="400"><button data-t="send"></button></form>
+        <div class="hints" id="hints"></div>
+      </div>
+    </div>
+  </section>
+  <section class="col center">
+    <div class="panel"><h2 data-t="market"></h2><p class="sub" data-t="marketSub"></p><div id="market"></div></div>
+    <div class="two">
+      <div class="panel"><h2 data-t="cost"></h2><p class="sub" id="costSub"></p><div id="chart"></div><div class="pick" id="pick"></div></div>
+      <div class="panel grow"><h2 data-t="notebook"></h2><p class="sub" data-t="notebookSub"></p><div id="notes"></div></div>
+    </div>
+    <div class="panel sim"><div class="simhead"><h2 data-t="sim"></h2><p class="sub" data-t="simSub"></p></div><div id="sim"></div></div>
+  </section>
+  <section class="col right">
+    <div class="panel money"><h2 data-t="money"></h2><div id="money"></div></div>
+    <div class="panel"><h2 data-t="results"></h2><div id="results"></div></div>
+    <div class="panel"><h2 data-t="break"></h2><p class="sub" data-t="breakSub"></p><div id="attacks"></div></div>
+  </section>
+</main>
+<footer data-t="foot"></footer>
+<dialog id="sign"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

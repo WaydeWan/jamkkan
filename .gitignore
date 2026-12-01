@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+__pycache__/
+*.log
