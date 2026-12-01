@@ -4,16 +4,16 @@
 
 *Jamkkan* is what Koreans say to stop somebody for a moment: hold on. Live page, read only, on mainnet data: https://waydewan.github.io/jamkkan/
 
+![A held price on the phone, the market, and where the money is](https://raw.githubusercontent.com/WaydeWan/jamkkan/main/docs/img/page.png)
+
 ## The problem
 
 An agent is fast, a person is slow. Either you hand it the money, or it asks and the price is gone by the time you answer. We measured that on HSKSwap with up to seven months of pool data against the exchanges: every moment when a 200 USDT order was at least 0.2% better than the exchanges, all costs included, and what the same order cost after the answer came.
 
-| Order | answer after 1 h | after 4 h | after 8 h | 1 time in 20, after 4 h | discount gone after 4 h |
-|---|---|---|---|---|---|
-| sell WETH | 0.22% | 0.60% | 0.89% | 3.2% | 31% |
-| buy WETH | 0.09% | 0.25% | 0.43% | 1.8% | 14% |
-| sell WBTC | 0.09% | 0.27% | 0.47% | 2.2% | 16% |
-| buy WHSK | 0.14% | 0.36% | 0.62% | 2.0% | 31% |
+- **Sell WETH**: 0.22% if the answer takes 1 hour, 0.60% after 4 hours, 0.89% after 8. Worst 1 in 20 after 4 hours: 3.2%. The advantage was gone in 31% of the cases.
+- **Buy WETH**: 0.09%, 0.25%, 0.43%. Worst 1 in 20: 1.8%. Gone in 14%.
+- **Sell WBTC**: 0.09%, 0.27%, 0.47%. Worst 1 in 20: 2.2%. Gone in 16%.
+- **Buy WHSK**: 0.14%, 0.36%, 0.62%. Worst 1 in 20: 2.0%. Gone in 31%.
 
 ## The idea
 
@@ -39,10 +39,9 @@ The language model writes each question, talks in English, Korean and Chinese, o
 
 Not always, and the agent says so: it knows your quiet hours and how fast you answer, and compares the fee for that time with what waiting that long cost in the last 30 days. Where a pool sleeps it just asks. Replayed in time order, 1,175 questions to a person in Seoul, every decision only from earlier data:
 
-| | average cost of asking | 1 in 20 | 1 in 100 |
-|---|---|---|---|
-| ask and wait | 0.105% | 0.56% | 2.98% |
-| agent's choice of holds | **0.082%** | **0.35%** | **0.87%** |
+- average cost of asking: 0.105% when it only asks and waits, **0.082%** with the agent's choice of holds
+- worst 1 in 20: 0.56% → **0.35%**
+- worst 1 in 100: 2.98% → **0.87%**
 
 The writer is about even (+0.2 bps a hold) against the worst possible customer, who takes every winner and drops every loser. Holds pay clearly for WETH and for selling WBTC; for WHSK and for buying WBTC they cost a little more on average in exchange for smaller bad cases. Settings grid, other sizes and limits: docs/RESEARCH.md.
 
