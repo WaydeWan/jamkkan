@@ -26,7 +26,7 @@ Not audited. This is what we designed against, and where the limits are.
 
 ## Tests
 
-57 contract tests: unit and fuzz tests for every entry point, an invariant test with two traders, agents, owner, quoter, a moving price and time (books balance, the desk always holds what it owes, every open hold can be taken for exactly its price), and 7 tests on a fork of HSK Chain mainnet with the real pools and the real Permit2. 14 unit tests and 5 end-to-end tests for the software.
+57 contract tests: unit and fuzz tests for every entry point, an invariant test with two traders, agents, owner, quoter, a moving price and time (books balance, the desk always holds what it owes, every open hold can be taken for exactly its price), and 7 tests on a fork of HSK Chain mainnet with the real pools and the real Permit2. 14 unit tests and 6 end-to-end tests for the software.
 
 ## Known limits
 

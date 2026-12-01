@@ -83,7 +83,7 @@ npm ci
 npm run demo          # private fork of HSK Chain mainnet, http://127.0.0.1:8801
 npm run watch         # read only, on mainnet: what would the agent do right now?
 npm test              # 14 unit tests
-JAMKKAN_FORK=1 npm test    # plus 5 end-to-end tests on a fork
+JAMKKAN_FORK=1 npm test    # plus 6 end-to-end tests on a fork
 cd contracts && forge test                                             # 50 unit, fuzz and invariant tests
 HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 7 tests on real pools and Permit2
 ```

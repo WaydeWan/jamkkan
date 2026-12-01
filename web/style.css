@@ -31,7 +31,7 @@ button { font: inherit; }
 .phone-top { display: flex; justify-content: space-between; padding: 2px 14px 8px; font-size: 13px; color: var(--soft); }
 .phone-top b { color: var(--ink); font-weight: 800; font-size: 15px; }
 .phone-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; padding: 2px; scrollbar-width: thin; }
-.empty { margin: auto; text-align: center; color: var(--soft); padding: 26px; }
+.empty { text-align: center; color: var(--soft); padding: 20px 26px 16px; border: 1.5px dashed var(--hair); border-radius: 20px; flex: none; }
 .empty b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 4px; }
 .card { border: 2px solid var(--line); border-radius: 20px; overflow: hidden; background: #fff; flex: none; }
 .card .strip { height: 22px; background: #f1ead6; position: relative; overflow: hidden; border-bottom: 2px solid var(--line); }
@@ -126,3 +126,5 @@ dialog::backdrop { background: rgb(23 19 10 / .45); }
 @media (max-width: 1480px) { main { grid-template-columns: 420px minmax(0, 1fr); } .right { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; } .two { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 12px; } .right { grid-template-columns: minmax(0, 1fr); } header { padding: 10px 14px; } .phone { height: auto; max-height: none; min-height: 0; border-radius: 26px; } .phone-body { max-height: 70vh; } .mk { grid-template-columns: 1fr; } .results { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .card .strip i { transition: none; } }
+
+html:lang(zh-CN) body { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif; }

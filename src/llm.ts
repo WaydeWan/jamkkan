@@ -104,7 +104,7 @@ const cardView = (c: Card) => ({
   card: c.id, market: c.asset, side: c.side, status: c.status, youPay: amount(c.payToken, c.pay), youReceive: amount(c.receiveToken, c.receive),
   heldPrice: money(c.price, c.asset === 'WHSK' ? 5 : 2), poolPriceNow: money(c.poolPriceThen ?? c.nowPrice, c.asset === 'WHSK' ? 5 : 2),
   askingFeeSoFar: money(c.feePaid ?? c.feeNow ?? 0, 3), askingFeeAtMost: money(c.fee, 3), heldForMinutes: c.windowMin,
-  savedAgainstThePool: money(c.savedUsdt), gainIfCashedOutNow: money(c.closedAt === undefined ? c.gainNow : undefined), gainCashedOut: money(c.gain),
+  savedAgainstThePool: money(c.savedUsdt), gainIfCashedOutNow: money(c.closedAt === undefined && (c.gainNow ?? 0) > 0 ? c.gainNow : undefined), gainCashedOut: money(c.gain),
 });
 
 export class Chat {
