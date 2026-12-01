@@ -1,4 +1,4 @@
-"""The cost of asking a person first, with and without a hold.
+"""What it costs to ask a person first, by how long the answer takes, next to a flat hold fee.
 
 For every sample where an order is at least 20 bps better than the exchange (pool fee and price impact
 included), compare two ways to run it when the answer arrives d minutes later:
@@ -74,34 +74,8 @@ def answer_delay(t, rng):
     return min(d, 480.0)
 
 
-def person(obs, side, seeds=50):
-    idx = {o[0] // 600: i for i, o in enumerate(obs)}
-    wait, hold, gone, delays, n, saved = [], [], 0, [], 0, []
-    for seed in range(seeds):
-        rng = random.Random(seed)
-        free = 0
-        for o in obs:
-            if o[0] < free or edge_of(o, side) < EDGE:
-                continue
-            free = o[0] + 4 * 3600          # one question per four hours and side
-            d = answer_delay(o[0], rng)
-            j = idx.get(o[0] // 600 + max(1, round(d / 10)))
-            if j is None:
-                continue
-            o2 = obs[j]
-            c = edge_of(o, side) - later_edge(o, o2, side)
-            wait.append(c)
-            hold.append(RATE * d / 60)
-            delays.append(d)
-            saved.append(c - RATE * d / 60)
-            gone += edge_of(o2, side) < 0
-            n += 1
-    return dict(orders=n // seeds, delay=st.mean(delays), wait=st.mean(wait), hold=st.mean(hold), gone=gone / n,
-                p95=hs.pct(wait, .95), worst=max(wait))
-
-
 def main():
-    out = {"size": hs.SIZE, "rate_bps_per_hour": RATE, "edge_bps": EDGE, "cells": {}, "person": {}}
+    out = {"size": hs.SIZE, "rate_bps_per_hour": RATE, "edge_bps": EDGE, "cells": {}}
     cheaper = cells = writer_ok = 0
     for asset in hs.ASSETS:
         obs = hs.observations(asset)
@@ -118,10 +92,6 @@ def main():
                 print(f"  {r['delay']:>3} min: wait {r['wait']:6.1f} bps (first 60% {a['wait']:5.1f}, last 40% {b['wait']:5.1f}; 1 in 20 {r['p95']:4.0f}; "
                       f"gone {100 * r['gone']:4.1f}%) | hold {r['hold']:5.1f} | writer {r['writer']:+5.1f} ({a['writer']:+5.1f}, {b['writer']:+5.1f})")
             out["cells"][f"{asset} {side}"] = rows
-            p = person(obs, side)
-            out["person"][f"{asset} {side}"] = p
-            print(f"  person in Seoul: {p['orders']} questions, mean answer {p['delay']:.0f} min, asking costs {p['wait']:.1f} bps without a hold, "
-                  f"{p['hold']:.1f} with; discount gone {100 * p['gone']:.0f}%, 1 in 20 {p['p95']:.0f} bps, worst {p['worst']:.0f}")
     print(f"\n{cheaper} of {cells} cells: a hold is cheaper than waiting. {writer_ok} of {cells}: the writer does not lose "
           f"even to a strategic trader.")
     out["cheaper"], out["writer_ok"], out["n_cells"] = cheaper, writer_ok, cells

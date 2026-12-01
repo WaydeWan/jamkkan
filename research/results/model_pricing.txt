@@ -1,0 +1,1 @@
+ALL LOAD=1.0 FLOOR=2.0 RISK=0.25: never 10.5 bps, always 10.9, agent 9.3; p95 56->45; p99 298->88; writer +1.7 a hold

@@ -27,7 +27,7 @@ h2 { font-size: 17px; font-weight: 800; letter-spacing: -.2px; }
 button { font: inherit; }
 
 /* phone */
-.phone { border: 2.5px solid var(--line); border-radius: 40px; background: var(--card); padding: 12px 14px 14px; display: flex; flex-direction: column; height: calc(100vh - 122px); min-height: 760px; max-height: 960px; }
+.phone { border: 2.5px solid var(--line); border-radius: 40px; background: var(--card); padding: 12px 14px 14px; display: flex; flex-direction: column; height: calc(100vh - 140px); min-height: 760px; max-height: 960px; }
 .phone-top { display: flex; justify-content: space-between; padding: 2px 14px 8px; font-size: 13px; color: var(--soft); }
 .phone-top b { color: var(--ink); font-weight: 800; font-size: 15px; }
 .phone-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; padding: 2px; scrollbar-width: thin; }
@@ -90,7 +90,7 @@ button { font: inherit; }
 .pick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .pick button { border: 1px solid var(--hair); background: #fff; border-radius: 99px; padding: 2px 11px; font-size: 13px; cursor: pointer; }
 .pick button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
-#notes { display: flex; flex-direction: column; gap: 7px; max-height: 318px; overflow-y: auto; font-size: 13.8px; scrollbar-width: thin; }
+#notes { display: flex; flex-direction: column; gap: 7px; max-height: 268px; overflow-y: auto; font-size: 13.8px; scrollbar-width: thin; }
 #notes div { display: grid; grid-template-columns: 50px 1fr; gap: 8px; }
 #notes time { color: var(--soft); font-size: 12.8px; }
 #notes .hot { font-weight: 700; }

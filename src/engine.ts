@@ -258,6 +258,8 @@ export class Engine {
     card.openedAt = h.openedAt;
     card.expiry = h.expiry;
     card.status = 'open';
+    card.feeNow = card.minFee;
+    await this.value(card);
   }
 
   feeNow(card: Card): number {

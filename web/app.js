@@ -142,8 +142,8 @@ function chart() {
     <text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" font-size="12" fill="#6d6552">${t('minutes')}</text>
     <path d="${line(mean)}" fill="none" stroke="#b8371f" stroke-width="3"/><path d="${line(hold)}" fill="none" stroke="#17130a" stroke-width="3" stroke-dasharray="7 5"/>
     ${hs.map(h => `<circle cx="${x(h)}" cy="${y(mean(h))}" r="4.5" fill="#b8371f"><title>${h} min: ${num(mean(h))}% (${t('cWorst')}: ${num(m.wait[h].p95 / 100)}%)</title></circle>`).join('')}
-    <text x="${endX - 8}" y="${y(mean(480)) + (mean(480) > hold(480) ? 22 : -10)}" text-anchor="end" font-size="13" font-weight="700" fill="#b8371f">${t('cWait')} ${num(mean(480))}%</text>
-    <text x="${endX - 8}" y="${y(hold(480)) - 9}" text-anchor="end" font-size="13" font-weight="700" fill="#17130a">${t('cHold')} ${num(hold(480))}%</text>
+    <text x="${x(240) - 6}" y="${y(Math.max(mean(240), hold(240))) - 15}" text-anchor="end" font-size="13.5" font-weight="700" fill="#b8371f">${t('cWait')}: ${num(mean(240))}% · 4 h</text>
+    <text x="${endX}" y="${Math.min(H - B - 8, y(hold(240)) + 30)}" text-anchor="end" font-size="13.5" font-weight="700" fill="#17130a">${t('cHold')}: ${num(hold(240))}% · 4 h</text>
   </svg>`);
   $('costSub').textContent = t('costSub', { a: asset, s: t(side), n: num(m.samples, 0) });
   html($('pick'), Object.keys(S.stats.markets).map(k => `<button data-pick="${k}" aria-pressed="${k === picked}">${k.split(':')[0]} ${t(k.split(':')[1])}</button>`).join(''));
@@ -194,7 +194,7 @@ function sim() {
   el.dataset.key = key;
   el.innerHTML = `<select id="simAsset">${['WETH', 'WBTC', 'WHSK'].map(a => `<option>${a}</option>`).join('')}</select>
     <button data-trade="buy">${t('someoneBuys', { x: '900' })}</button><button data-trade="sell">${t('someoneSells', { x: '900' })}</button>
-    <button data-jump="10">${t('jump10')}</button><button data-jump="60">${t('jump60')}</button><button data-jump="240">${t('jump240')}</button><button data-pause="${S.paused ? 0 : 1}">${t(S.paused ? 'resume' : 'pause')}</button>`;
+    <button data-jump="10">${t('jump10')}</button><button data-jump="60">${t('jump60')}</button><button data-jump="240">${t('jump240')}</button><button data-last="1">${t('lastMin')}</button><button data-pause="${S.paused ? 0 : 1}">${t(S.paused ? 'resume' : 'pause')}</button>`;
 }
 
 // ------------------------------------------------------------ chat
@@ -255,6 +255,10 @@ document.addEventListener('click', async e => {
     else if (d.attack) { b.disabled = true; attacks[d.attack] = await post('/api/demo', { action: 'attack', kind: d.attack }); b.disabled = false; breakIt(); }
     else if (d.trade) { b.disabled = true; await post('/api/demo', { action: 'trade', asset: $('simAsset').value, side: d.trade, usdt: 900 }); b.disabled = false; }
     else if (d.jump) { b.disabled = true; await post('/api/demo', { action: 'jump', minutes: Number(d.jump) }); b.disabled = false; }
+    else if (d.last) {
+      const c = S.cards.filter(x => x.status === 'open').at(-1);
+      if (c) { b.disabled = true; await post('/api/demo', { action: 'jump', minutes: Math.max(0.1, (c.expiry - now()) / 60 - 1.2) }); b.disabled = false; }
+    }
     else if (d.pause) await post('/api/pause', { paused: d.pause === '1' });
     else if (d.prop) await post('/api/proposal', { id: Number(d.prop), apply: d.apply === '1' });
     else if (d.hint) { $('text').value = d.hint; $('text').focus(); }

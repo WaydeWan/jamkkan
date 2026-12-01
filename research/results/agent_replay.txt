@@ -1,0 +1,7 @@
+WHSK buy : 130 questions, held  81%, paid 14.9 bps, late  3%, vol  79 | never   5.7, always  17.8, agent  13.7 | p95  88-> 41, p99 401->515 | writer  -7.0 | months 3/7
+WHSK sell: 170 questions, held  96%, paid  7.9 bps, late  3%, vol  78 | never  10.5, always  16.1, agent  11.6 | p95  80-> 41, p99 229->117 | writer  -2.9 | months 4/6
+WETH buy : 143 questions, held  93%, paid 10.9 bps, late  3%, vol  77 | never  24.6, always  13.5, agent  11.6 | p95 229-> 54, p99 481-> 94 | writer  +5.6 | months 3/5
+WETH sell: 109 questions, held 100%, paid 11.2 bps, late  3%, vol  69 | never  23.6, always  13.7, agent  13.7 | p95 218-> 56, p99 503-> 91 | writer  -0.2 | months 4/4
+WBTC buy : 482 questions, held  19%, paid  8.7 bps, late  3%, vol  43 | never   1.7, always   5.9, agent   2.5 | p95   0-> 11, p99  38-> 45 | writer  +3.8 | months 3/5
+WBTC sell: 141 questions, held  79%, paid  8.1 bps, late  3%, vol  49 | never  20.2, always   8.6, agent  10.7 | p95 210-> 29, p99 419->216 | writer  +2.6 | months 2/3
+ALL LOAD=2.0 FLOOR=2.0 RISK=0.25: never 10.5 bps, always 10.7, agent 8.2; p95 56->35; p99 298->87; writer +0.2 a hold

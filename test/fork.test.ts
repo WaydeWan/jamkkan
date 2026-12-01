@@ -85,6 +85,16 @@ test('the agent key cannot take, forge, or empty the purse', { skip: !on, timeou
   assert.equal(card(id).status, 'taken', 'a sell hold is taken the same way');
 });
 
+test('without a model key the chat still holds a price on plain words', { skip: !on, timeout: 120_000 }, async () => {
+  // the pool is far above the exchanges after the first test: buying there is refused in words, selling is held
+  assert.match(await chat.say('Hold 50 USDT of ETH for 1 hour', 'en'), /worse than the exchanges.*above your limit/);
+  const answer = await chat.say('Hold 50 USDT of ETH to sell for 1 hour', 'en');
+  assert.match(answer, /^Held: pay 0\.0\d+ WETH, receive \d+\.\d\d USDT, for 60 minutes\. The most it can cost you is 0\.\d+ USDT\.$/);
+  const open = engine.cards.find(c => c.status === 'open')!;
+  await engine.answer(open.id, 'no');
+  assert.match(await chat.say('잘 되고 있어?', 'ko'), /지금까지 질문/);
+});
+
 test('the chat has no tool that says yes or changes a setting', { skip: !on }, async () => {
   assert.deepEqual(await chat.run('say_yes', { card: 1 }), { error: 'unknown tool' });
   const before = engine.settings.questionsPerDay;

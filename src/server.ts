@@ -96,8 +96,9 @@ export function serve(engine: Engine, chat: Chat, { port, onLang }: { port: numb
               const hash = await engine.fork.trade(asset, b.side as Side, Math.min(3000, Number(b.usdt)));
               engine.note('someone', { asset, side: b.side, usdt: Number(b.usdt), tx: hash });
             } else if (b.action === 'jump') {
-              await engine.fork.jump(Math.min(600, Math.max(1, Number(b.minutes))) * 60);
-              engine.note('time', { minutes: Number(b.minutes) });
+              const minutes = Math.min(600, Math.max(0.1, Number(b.minutes)));
+              await engine.fork.jump(minutes * 60);
+              engine.note('time', { minutes: Math.round(minutes) });
             } else if (b.action === 'attack') {
               const r = await attack(String(b.kind));
               engine.note('attack', r);

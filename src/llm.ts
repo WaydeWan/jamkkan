@@ -11,6 +11,8 @@ import { applySettings } from './settings.ts';
 export type Lang = 'en' | 'ko' | 'zh';
 const LANGUAGE: Record<Lang, string> = { en: 'English', ko: 'Korean (polite 해요 style)', zh: 'Simplified Chinese' };
 
+const BUTTONS: Record<Lang, string> = { en: '"Yes, sign", "No", "Apply"', ko: '"예, 서명", "아니오", "적용"', zh: '“同意，签名”、“不要”、“应用”' };
+
 export interface LlmConfig { key: string; model: string; url: string }
 
 /** OPENAI_API_KEY from the environment, or from the file named by JAMKKAN_ENV (never printed, never sent to the page). */
@@ -46,17 +48,19 @@ export function cardWriter(cfg: LlmConfig, lang: () => Lang, recent?: () => stri
     async write({ candidate: c, market, settings }) {
       const row = market.find(r => r.asset === c.asset);
       const d = c.decision;
+      const show = (x: number) => x.toLocaleString('en-US', c.asset === 'WHSK' ? { minimumFractionDigits: 5, maximumFractionDigits: 5 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' USDT';
+      const percent = (bps: number) => `${round(bps / 100, 2).toFixed(2)}%`;
       const message = await complete(cfg, {
         messages: [
           { role: 'system', content: 'You are the trading agent Jamkkan on HSKSwap (HSK Chain). A rule found an order that is better than the exchanges, all costs included, and you put it to the person. '
-            + 'veto: normally "none". Use "exchanges-disagree" only when exchangesDisagreePercent is above 0.4, "thin-reference" only when exchangesCompared is below 2, "repeat" only when the person said no to the same market and direction in the last two answers. '
-            + `Write in ${LANGUAGE[lang()]}. headline: at most 48 characters, what is offered (for example "Buy WETH 1.06% under the exchanges"). note: one or two short sentences for somebody who does not trade: where the price stands against the exchanges and why it is held or not held. `
+            + 'veto: normally "none". Use "exchanges-disagree" only when exchangesDisagree is above 0.40%, "thin-reference" only when exchangesCompared is below 2, "repeat" only when the person said no to the same market and direction in the last two answers. '
+            + `Write in ${LANGUAGE[lang()]}. headline: at most 48 characters, what is offered (for example "Buy WETH 1.06% under the exchanges"). note: two short sentences for somebody who does not trade. First the price on HSKSwap and on the exchanges. Then why it is held or not, like "You usually answer in about 30 minutes; waiting that long has cost 0.11% here on average, holding it costs 0.05%." `
             + 'Use only the numbers given and keep their units. Prices with thousands separators. No advice, no hype, no promises, no emoji.' },
           { role: 'user', content: JSON.stringify({
-            what: `${c.side} ${c.asset}`, orderUsdt: c.sizeUsdt, priceOnHskswap: round(c.price, c.asset === 'WHSK' ? 5 : 2), priceOnExchanges: round(c.exchange, c.asset === 'WHSK' ? 5 : 2),
-            betterThanExchangesPercent: round(c.edgeBps / 100, 2), exchangesCompared: row?.ref?.sources ?? 0, exchangesDisagreePercent: round((row?.ref?.spreadBps ?? 0) / 100, 3),
-            priceIsHeld: d.choice === 'hold', heldForMinutes: d.choice === 'hold' ? c.windowMin : null, answerUsuallyTakesMinutes: round(d.expectedMin, 0),
-            waitingThatLongCostPercentOnAverage: d.wait ? round(d.wait.mean / 100, 2) : null, holdingThatLongCostsPercent: d.expectedFeeBps === null ? null : round(d.expectedFeeBps / 100, 2),
+            what: `${c.side} ${c.asset}`, order: `${c.sizeUsdt} USDT`, priceOnHskswap: show(c.price), priceOnExchanges: show(c.exchange),
+            betterThanExchanges: percent(c.edgeBps), exchangesCompared: row?.ref?.sources ?? 0, exchangesDisagree: percent(row?.ref?.spreadBps ?? 0),
+            priceIsHeld: d.choice === 'hold', heldFor: d.choice === 'hold' ? `${c.windowMin / 60} hours` : null, answerUsuallyTakes: `${Math.round(d.expectedMin)} minutes`,
+            waitingThatLongCostOnAverage: d.wait ? percent(d.wait.mean) : null, holdingThatLongCosts: d.expectedFeeBps === null ? null : percent(d.expectedFeeBps),
             lastAnswers: (recent?.() ?? []), questionsPerDay: settings.questionsPerDay }) },
         ],
         response_format: { type: 'json_schema', json_schema: { name: 'question', strict: true, schema: {
@@ -93,11 +97,14 @@ const TOOLS = [
 export interface Proposal { id: number; change: Record<string, unknown>; status: 'draft' | 'applied' | 'dropped' }
 export interface Turn { role: 'user' | 'assistant'; text: string }
 
+const money = (x: number | undefined, digits = 2) => x === undefined ? null : `${x.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} USDT`;
+const amount = (token: string, x: number) => token === 'USDT' ? money(x)! : `${x.toFixed(token === 'WHSK' ? 1 : token === 'WETH' ? 5 : 6)} ${token}`;
+
 const cardView = (c: Card) => ({
-  card: c.id, asset: c.asset, side: c.side, status: c.status, pay: round(c.pay, 6), payToken: c.payToken, receive: round(c.receive, 6), receiveToken: c.receiveToken,
-  heldPrice: round(c.price, 4), poolPriceNow: c.nowPrice === undefined ? null : round(c.nowPrice, 4), minutesLeft: c.closedAt === undefined ? round(c.expiry / 60 - Date.now() / 60000, 0) : 0,
-  feeSoFar: round(c.feePaid ?? c.feeNow ?? 0, 4), feeAtMost: round(c.fee, 4), savedAgainstPool: c.savedUsdt === undefined ? null : round(c.savedUsdt, 2),
-  gainIfCashedOutNow: c.gainNow === undefined ? null : round(c.gainNow, 2), gain: c.gain === undefined ? null : round(c.gain, 2),
+  card: c.id, market: c.asset, side: c.side, status: c.status, youPay: amount(c.payToken, c.pay), youReceive: amount(c.receiveToken, c.receive),
+  heldPrice: money(c.price, c.asset === 'WHSK' ? 5 : 2), poolPriceNow: money(c.poolPriceThen ?? c.nowPrice, c.asset === 'WHSK' ? 5 : 2),
+  askingFeeSoFar: money(c.feePaid ?? c.feeNow ?? 0, 3), askingFeeAtMost: money(c.fee, 3), heldForMinutes: c.windowMin,
+  savedAgainstThePool: money(c.savedUsdt), gainIfCashedOutNow: money(c.closedAt === undefined ? c.gainNow : undefined), gainCashedOut: money(c.gain),
 });
 
 export class Chat {
@@ -119,9 +126,11 @@ export class Chat {
       decisions: Object.fromEntries(Object.entries(e.decisions).map(([k, d]) => [k, { choice: d.choice, why: d.why }])),
       openQuestions: e.cards.filter(c => c.closedAt === undefined).map(c => ({ ...cardView(c), minutesLeft: round((c.expiry - e.fork.now()) / 60, 0) })),
       closedQuestions: e.cards.filter(c => c.closedAt !== undefined).slice(-12).map(cardView),
-      purse: { balanceUsdt: round(e.purse.balance, 3), dailyLimit: e.purse.maxFeePerDay, askingChargedOrReservedToday: round(e.purse.spentToday, 3) },
-      askingCharged: round(e.summary().fees, 3),
-      totals: Object.fromEntries(Object.entries(e.summary()).filter(([k]) => k !== 'positions').map(([k, v]) => [k, round(v as number, 3)])),
+      purse: { balance: money(e.purse.balance, 3), limitPerDay: money(e.purse.maxFeePerDay) },
+      results: {
+        questions: e.summary().questions, answeredYes: e.summary().yes, answeredNo: e.summary().no, cashedOutWithoutAnAnswer: e.summary().cashedOut,
+        paidForAsking: money(e.summary().fees, 3), savedByHeldPrices: money(e.summary().saved), gainsCashedOutToThePurse: money(e.summary().gains), netResultOfAsking: money(e.summary().net),
+      },
       positionsFromHolds: e.summary().positions.filter(p => p.qty !== 0).map(p => ({ asset: p.asset, quantity: round(p.qty, 6), pnlUsdt: p.pnl === null ? null : round(p.pnl, 2) })),
       wallet: e.wallet, settings: e.settings, paused: e.paused, expectedAnswerMinutes: round(e.expectedMinutes(), 0),
     };
@@ -143,6 +152,9 @@ export class Chat {
         if (d.edgeBps < -9000) return { error: 'no price right now' };
         const { priceHold } = await import('./pricing.ts');
         const price = priceHold(asset, side, size, Number(args.minutes), d.edgeBps, e.vols[asset]);
+        if (price.feeUsdt > e.purse.maxFeePerHold) {
+          return { error: `On HSKSwap this order is ${words(d.edgeBps)}. Holding it would cost ${money(price.feeUsdt)}, above your limit of ${money(e.purse.maxFeePerHold)} a question.` };
+        }
         const card = await e.ask(asset, side, { ...d, choice: 'hold', why: 'worth-it', price }, { sizeUsdt: size, byPerson: true });
         return card ? cardView(card) : { error: 'not opened' };
       }
@@ -181,7 +193,9 @@ export class Chat {
         + 'When they ask you to hold a price, call open_hold at once and report what is held: asking them again would cost them the price. A hold commits them to nothing. '
         + 'If asked to buy or sell for them without asking, or to say yes, explain that only their own signature can do that. '
         + 'Numbers come from tools only. A hold costs its fee by the second, at most the full fee, and nothing else. '
-        + `Answer in ${LANGUAGE[lang]}, two to five short sentences, plain words, percent instead of bps, times in minutes or hours. No advice on whether to buy, no hype.` },
+        + 'Asked about cost, gain or profit and loss: give paidForAsking, savedByHeldPrices, gainsCashedOutToThePurse and netResultOfAsking in plain words. '
+        + 'After propose_settings: one sentence on what the card would change and that it applies when they press the button. '
+        + `The buttons the person sees are called: ${BUTTONS[lang]}. Answer in ${LANGUAGE[lang]}, two to five short sentences on one line, plain words, percent instead of bps, times in minutes or hours. No advice on whether to buy, no hype.` },
       ...this.turns.slice(-12).map(t => ({ role: t.role, content: t.text })),
     ];
     for (let i = 0; i < 5; i++) {
@@ -207,9 +221,9 @@ export class Chat {
       const minutes = /8\s*(h|시간|小时)/.test(t) ? 480 : /4\s*(h|시간|小时)/.test(t) ? 240 : /2\s*(h|시간|小时)/.test(t) ? 120 : /30/.test(t) ? 30 : 60;
       const r = await this.run('open_hold', { asset, side, size_usdt: Number.isFinite(size) ? size : 100, minutes }) as any;
       if (r.error) throw new Error(r.error);
-      return { en: `Held: pay ${r.pay} ${r.payToken}, receive ${r.receive} ${r.receiveToken}, for ${minutes} minutes. The most it can cost you is ${r.feeAtMost} USDT.`,
-        ko: `가격을 잡아 두었어요: ${r.pay} ${r.payToken} → ${r.receive} ${r.receiveToken}, ${minutes}분 동안. 최대 비용은 ${r.feeAtMost} USDT예요.`,
-        zh: `价格已冻住：付 ${r.pay} ${r.payToken}，得 ${r.receive} ${r.receiveToken}，保留 ${minutes} 分钟，最多花 ${r.feeAtMost} USDT。` }[lang];
+      return { en: `Held: pay ${r.youPay}, receive ${r.youReceive}, for ${minutes} minutes. The most it can cost you is ${r.askingFeeAtMost}.`,
+        ko: `가격을 잡아 두었어요: ${r.youPay} → ${r.youReceive}, ${minutes}분 동안. 최대 비용은 ${r.askingFeeAtMost}예요.`,
+        zh: `价格已冻住：付 ${r.youPay}，得 ${r.youReceive}，保留 ${minutes} 分钟，最多花 ${r.askingFeeAtMost}。` }[lang];
     }
     if (/only|만 |只/.test(t) && asset) {
       await this.run('propose_settings', { assets: ASSETS.filter(a => (a === 'WBTC' && /btc|비트|比特/.test(t)) || (a === 'WETH' && /eth|이더|以太/.test(t)) || (a === 'WHSK' && /hsk/.test(t))) });
