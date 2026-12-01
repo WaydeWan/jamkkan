@@ -68,11 +68,11 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo      # HSK Chain 主网的本地分叉，http://127.0.0.1:8801
 npm run watch     # 只读主网：现在 Agent 会怎么做
-npm test          # 16 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 22 个（合约的 88 个测试在 contracts 里用 forge test）
+npm test          # 16 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 25 个（合约的 89 个测试在 contracts 里用 forge test）
 ```
 
 ## 哪些是真的，哪些是模拟
 
-池子、代币、Permit2、交易所价格、每一次合约调用和签名都是真的。余额和密钥是为分叉造的；推动池价的“另一位交易者”和时间跳跃是模拟。合约还没有部署到主网，这个仓库不会向真实的链发送任何交易。未经审计。独立审查者攻击了两轮：第一版找到十个问题，修复后的版本又找到八个。改了什么、还剩什么，都写在 [docs/SECURITY.md](docs/SECURITY.md)，这些攻击现在是测试。
+池子、代币、Permit2、交易所价格、每一次合约调用和签名都是真的。余额和密钥是为分叉造的；推动池价的“另一位交易者”和时间跳跃是模拟。合约还没有部署到主网，这个仓库不会向真实的链发送任何交易。未经审计。独立审查者攻击了三轮，先后找到十个、八个、六个问题。改了什么、还剩什么，都写在 [docs/SECURITY.md](docs/SECURITY.md)，这些攻击现在是测试。
 
 MIT 许可。市场数据和交易所读取代码来自我们的另一个参赛项目 [Nunchi](https://github.com/WaydeWan/HSK-Agent)。

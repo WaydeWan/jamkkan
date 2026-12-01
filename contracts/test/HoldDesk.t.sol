@@ -197,6 +197,26 @@ contract Closer {
     }
 }
 
+/// @notice A trader that is a contract and acts from inside somebody else's swap.
+contract Taker {
+    uint256 private id;
+    bool private payIn;
+
+    constructor(MockToken usdt, address desk) {
+        usdt.approve(desk, type(uint256).max);
+    }
+
+    function will(uint256 id_, bool payIn_) external {
+        id = id_;
+        payIn = payIn_;
+    }
+
+    function poke(address desk) external {
+        if (payIn) HoldDesk(desk).fundPurse(address(this), 1);
+        else HoldDesk(desk).take(id);
+    }
+}
+
 /// @notice Pretends to be the pool while a swap runs.
 contract Intruder {
     function poke(address desk) external {
@@ -928,16 +948,16 @@ contract HoldDeskTest is Fixture {
     }
 
     /// Whoever wants the gain to run out (the desk's owner would keep it) cannot do it by pushing the pool at the end.
-    function testInTheLastTwoMinutesALowPriceBeatsNone() public {
+    function testInTheLastMinuteALowPriceBeatsNone() public {
         uint256 id = _open(true, 200e6);
         pool.movePrice(800);
         pool.setTicks(-5_000, 0);
         uint256 expiry = _hold(id).expiry;
-        vm.warp(expiry - 2 minutes - 1);
+        vm.warp(expiry - 1 minutes - 1);
         vm.prank(agent);
         vm.expectRevert(HoldDesk.TwapDeviation.selector);
         desk.cashOut(id, 0);
-        vm.warp(expiry - 2 minutes);
+        vm.warp(expiry - 1 minutes);
         pool.setTooOld(true); // the average is not even needed
         vm.prank(agent);
         assertGe(desk.cashOut(id, 1e6), 1e6, "gain");
@@ -1136,6 +1156,27 @@ contract HoldDeskTest is Fixture {
         vm.prank(owner);
         vm.expectRevert(HoldDesk.Reentrancy.selector);
         desk.unwind(address(weth), false, 0.1e18, 1);
+    }
+
+    function testNobodyTakesOrPaysInWhileASwapRuns() public {
+        // a trader that is a contract, with a hold of its own
+        Taker taker = new Taker(usdt, address(desk));
+        usdt.mint(address(taker), 1_000e6);
+        vm.prank(trader);
+        desk.fundPurse(address(taker), 10e6);
+        HoldDesk.Quote memory q = _quote(true, 200e6);
+        q.trader = address(taker);
+        bytes memory sig = _signed(q);
+        vm.prank(address(taker));
+        uint256 id = desk.open(q, sig, 0);
+        pool.setMiddle(address(taker));
+        taker.will(id, false);
+        _expectOpen(_quote(true, 200e6), HoldDesk.Reentrancy.selector);
+        taker.will(id, true);
+        _expectOpen(_quote(true, 200e6), HoldDesk.Reentrancy.selector);
+        pool.setMiddle(address(0));
+        vm.prank(address(taker));
+        desk.take(id);
     }
 
     function testNobodyClosesAHoldWhileASwapRuns() public {

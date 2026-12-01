@@ -66,11 +66,11 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo      # HSK Chain 메인넷 개인 포크, http://127.0.0.1:8801
 npm run watch     # 메인넷 읽기 전용: 지금이라면 에이전트가 무엇을 할까
-npm test          # 단위 테스트 16개, JAMKKAN_FORK=1이면 포크 위의 22개도 (컨트랙트 테스트 88개는 contracts에서 forge test)
+npm test          # 단위 테스트 16개, JAMKKAN_FORK=1이면 포크 위의 25개도 (컨트랙트 테스트 89개는 contracts에서 forge test)
 ```
 
 ## 진짜와 시뮬레이션
 
-풀, 토큰, Permit2, 거래소 가격, 모든 컨트랙트 호출과 서명은 진짜입니다. 잔액과 키는 포크용으로 만든 것이고, 풀을 움직이는 다른 거래자와 시간 이동은 시뮬레이션입니다. 아직 메인넷에 배포하지 않았고, 이 저장소는 실제 체인에 어떤 거래도 보내지 않습니다. 감사받지 않았습니다. 독립 검토자가 두 번 공격해 첫 버전에서 열 개, 고친 버전에서 여덟 개의 문제를 찾았습니다. 무엇을 고쳤고 무엇이 남았는지는 [docs/SECURITY.md](docs/SECURITY.md)에 있고, 공격은 이제 테스트입니다.
+풀, 토큰, Permit2, 거래소 가격, 모든 컨트랙트 호출과 서명은 진짜입니다. 잔액과 키는 포크용으로 만든 것이고, 풀을 움직이는 다른 거래자와 시간 이동은 시뮬레이션입니다. 아직 메인넷에 배포하지 않았고, 이 저장소는 실제 체인에 어떤 거래도 보내지 않습니다. 감사받지 않았습니다. 독립 검토자가 세 번 공격해 열 개, 여덟 개, 여섯 개의 문제를 찾았습니다. 무엇을 고쳤고 무엇이 남았는지는 [docs/SECURITY.md](docs/SECURITY.md)에 있고, 공격은 이제 테스트입니다.
 
 MIT 라이선스. 시장 데이터와 거래소 읽기 코드는 우리의 다른 출품작 [Nunchi](https://github.com/WaydeWan/HSK-Agent)에서 가져왔습니다.

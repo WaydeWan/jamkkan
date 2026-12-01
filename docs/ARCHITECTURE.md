@@ -9,8 +9,8 @@
 5. **Ask.** The card shows what you pay, what you receive, the pool price now, the time left as a barrier tape, and the most it can cost.
 6. **Answer.**
    - Yes: you sign a Permit2 transfer whose witness names the hold, the token and the amount you receive. Anyone may relay it; the tokens can only go to you.
-   - No: the agent calls `letGo`, the unused part of the fee goes back to the purse. If the hold is ahead it calls `cashOut` instead, so the gain is yours; if that fails, the hold stays open and the agent keeps trying.
-   - Silence: some minutes before the end, at a moment only the agent knows (the card says when), it calls `cashOut` if the hold is ahead, and keeps trying until the end. It waits while the signature is on your screen. The desk trades the held tokens back on the pool, keeps its price, and credits the difference to your purse. Otherwise the hold runs out.
+   - No: the agent calls `letGo`, the unused part of the fee goes back to the purse. If the hold is ahead it calls `cashOut` instead, so the gain is yours; if that fails, the hold stays open and the agent keeps trying, until the gain has been gone for five minutes.
+   - Silence: some minutes before the end, at a moment only the agent knows (the card says when), it calls `cashOut` if the hold is ahead, and keeps trying until the end. It waits while the signature is on your screen, up to half a minute before the end. The desk trades the held tokens back on the pool, keeps its price, and credits the difference to your purse. Otherwise the hold runs out.
    - Yes to a question without a hold: the price on the screen is held first, then you sign its exact amounts. If the price got worse meanwhile, you see the new one and decide again.
 
 The agent books what the contract's events say. A hold closed by somebody else (your own wallet, or anybody after it ran out) is noticed and booked the same way, and a hold of yours that is on no card gets one.

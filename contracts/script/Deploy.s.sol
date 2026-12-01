@@ -28,7 +28,7 @@ contract Deploy {
             FACTORY,
             quoter,
             HoldDesk.Limits({
-                maxHoldUsdt: 200e6,
+                maxHoldUsdt: 100e6, // small against the pools: pushing one costs more than a hold this size can bring
                 maxOpenUsdt: 1_000e6,
                 maxDailyUsdt: 2_000e6,
                 maxTraderDailyUsdt: 1_000e6,

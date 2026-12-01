@@ -175,8 +175,8 @@ contract HoldDesk {
     uint160 private constant MIN_SQRT = 4295128739;
     uint160 private constant MAX_SQRT = 1461446703485210103287273052203988822378723970342;
     uint24 public constant POOL_FEE = 3000;
-    /// @dev Before this time is left the agent may not cash out far below the average; after it a low price beats none.
-    uint256 private constant LAST_MINUTES = 2 minutes;
+    /// @dev Until this is left of a hold the agent may not cash out far below the average; then a low price beats none.
+    uint256 private constant LAST_MINUTE = 1 minutes;
     /// @dev HSK Chain makes a block every two seconds; a pool writes at most one price a block.
     uint256 private constant BLOCK_SECONDS = 2;
     uint256 private constant HALF_ORDER = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
@@ -505,8 +505,8 @@ contract HoldDesk {
     /// @notice Turns a hold that is worth more than its price into USDT without the trader's money: the held
     /// tokens are traded back on HSKSwap, the desk gets its price, the trader's purse gets the difference.
     /// The agent cannot do it at a price much worse for the trader than the average, so a stolen agent key gets
-    /// little out of pushing the pool; in the last two minutes it can, so that nobody can make a gain run out by
-    /// pushing the pool then. The trader sets `minGain` and needs no guard.
+    /// little out of pushing the pool. In the last minute it can: pushing the pool then takes a part of the gain, but
+    /// does not simply make it run out. The trader sets `minGain` and needs no guard.
     function cashOut(uint256 id, uint256 minGain) external nonReentrant returns (uint256 gain) {
         Hold storage h = _liveHold(id);
         Market memory m = markets[h.asset];
@@ -514,7 +514,7 @@ contract HoldDesk {
         int24 average;
         if (msg.sender != h.trader) {
             if (!_isAgent(h.trader)) revert NotAllowed();
-            guarded = block.timestamp + LAST_MINUTES < h.expiry;
+            guarded = block.timestamp + LAST_MINUTE < h.expiry;
             if (guarded) average = _average(m);
         }
         (, address tokenOut) = _tokens(h);

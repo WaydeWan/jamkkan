@@ -156,7 +156,7 @@ test('"no" to a hold that is ahead is never dropped: a failed cash-out is tried 
   assert.ok(engine.purse.balance > purse + 1);
 });
 
-test('"no" with a gain that disappears: it is let go only when the time for a gain is over', opt, async () => {
+test('"no" with a gain that disappears: it is let go after a few minutes, not at once and not at the end', opt, async () => {
   await fresh();
   const { card: id } = await hold('WBTC', 'buy', 60);
   await fork.trade('WBTC', 'buy', 1200);
@@ -165,9 +165,46 @@ test('"no" with a gain that disappears: it is let go only when the time for a ga
   await fork.trade('WBTC', 'sell', 1600);
   await engine.tick();
   assert.equal(card(id).status, 'open', 'a dip is not the end');
-  await fork.jump(Math.max(1, card(id).answerBy - fork.now() + 2));
+  await fork.jump(5 * 60 + 2);
   await engine.tick();
   assert.equal(card(id).status, 'letGo');
+  assert.ok(card(id).feePaid! <= Math.max(card(id).minFee, card(id).fee * 0.15) + 1e-9, `some minutes of ${card(id).fee}, not the window: ${card(id).feePaid}`);
+});
+
+test('"no" while the node does not answer drops nothing', opt, async () => {
+  await fresh();
+  const { card: id } = await hold('WBTC', 'buy', 60);
+  await fork.trade('WBTC', 'buy', 1200);
+  const tryCall = fork.tryCall;
+  fork.tryCall = async () => 'HTTP request failed. Status: 429';
+  const c = await engine.answer(id, 'no');
+  assert.equal(c.status, 'open');
+  assert.equal(c.leaving, true);
+  await engine.tick();
+  assert.equal(card(id).status, 'open');
+  fork.tryCall = tryCall;
+  await engine.tick();
+  assert.equal(card(id).status, 'cashedOut');
+  assert.ok(card(id).gain! > 1);
+});
+
+test('a pool that is pushed far down at the end is sold into only at the last call', opt, async () => {
+  await fresh();
+  const { card: id } = await hold('WBTC', 'buy', 30);
+  const c = card(id);
+  await fork.trade('WBTC', 'buy', 2400);
+  await fork.jump(c.expiry - fork.now() - 170);
+  mids.WBTC = await poolPrice('WBTC', 'buy'); // the exchanges agree with the higher price
+  await fork.trade('WBTC', 'sell', 1400);     // and somebody pushes the pool away from them
+  await engine.tick();
+  assert.equal(c.status, 'open', 'guarded by the contract');
+  await fork.jump(c.expiry - fork.now() - 50);
+  await engine.tick();
+  assert.equal(c.status, 'open', 'it may come back');
+  await fork.jump(c.expiry - fork.now() - 25);
+  await engine.tick();
+  assert.equal(c.status, 'cashedOut', 'less than it was, but not nothing');
+  assert.ok(c.gain! > 0);
 });
 
 test('the agent takes a gain some minutes before the end, but not while the person is signing', opt, async () => {
@@ -226,12 +263,13 @@ test('the price is read again after the model wrote, and a market that turned is
   await edge('WETH', 'buy', 120);
   const before = await fork.client.readContract({ address: fork.desk, abi: deskAbi, functionName: 'holdCount' }) as bigint;
   engine.answers = [240, 240, 240];
-  engine.writer = { write: async () => { mids.WETH *= 0.975; for (const r of Object.values(engine.refs)) r!.at = 0; return { ask: true, headline: 'old', note: 'old' }; } };
+  const writing = () => new Promise(r => setTimeout(r, 700));
+  engine.writer = { write: async () => { mids.WETH *= 0.975; await writing(); return { ask: true, headline: 'old', note: 'old' }; } };
   await assert.rejects(engine.ask('WETH', 'buy', engine.consider('WETH', 'buy')), (e: Error) => e instanceof Refused && /worse than the exchanges/.test(e.message));
   assert.equal(await fork.client.readContract({ address: fork.desk, abi: deskAbi, functionName: 'holdCount' }), before, 'nothing was opened');
   // a smaller move: held at the new price, without the old words
   await edge('WETH', 'buy', 120);
-  engine.writer = { write: async () => { mids.WETH *= 0.998; for (const r of Object.values(engine.refs)) r!.at = 0; return { ask: true, headline: 'old', note: 'old' }; } };
+  engine.writer = { write: async () => { mids.WETH *= 0.998; await writing(); return { ask: true, headline: 'old', note: 'old' }; } };
   const c = (await engine.ask('WETH', 'buy', engine.consider('WETH', 'buy')))!;
   assert.equal(c.status, 'open');
   assert.equal(c.headline, undefined);
@@ -254,6 +292,24 @@ test('a hold whose receipt got lost, or that the person opened alone, comes back
   const cards = engine.cards.length;
   await engine.tick();
   assert.equal(engine.cards.length, cards, 'once');
+});
+
+test('a yes whose receipt got lost stays with its question', opt, async () => {
+  await fresh();
+  await edge('WHSK', 'buy', 60);
+  const plain = (await engine.ask('WHSK', 'buy', engine.consider('WHSK', 'buy')))!;
+  if (plain.holdId !== null) { await engine.answer(plain.id, 'no'); Object.assign(plain, { holdId: null, status: 'asking', closedAt: undefined, answerMin: undefined, expiry: fork.now() + 1800 }); }
+  fork.send = async (from, fn, args) => { const sent = await send(from, fn, args); if (fn === 'open') throw new Error('timeout'); return sent; };
+  await assert.rejects(engine.secure(plain.id), /timeout/);
+  fork.send = send;
+  const cards = engine.cards.length;
+  await engine.tick();
+  assert.equal(engine.cards.length, cards, 'no second card');
+  assert.equal(plain.status, 'open');
+  assert.ok(plain.holdId! > 0);
+  const id = plain.holdId;
+  assert.equal((await engine.secure(plain.id)).holdId, id, 'and no second hold');
+  assert.equal((await engine.answer(plain.id, 'yes')).status, 'taken');
 });
 
 test('the hold is the one in the receipt, also when somebody else opens at the same moment', opt, async () => {

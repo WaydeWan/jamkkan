@@ -371,11 +371,11 @@ contract HoldDeskForkTest is TestBase {
         vm.prank(agent);
         vm.expectRevert(HoldDesk.TwapDeviation.selector);
         desk.cashOut(id, 1);
-        for (uint256 i; i < 240; i++) _pass(2);
+        for (uint256 i; i < 264; i++) _pass(2);
         whale.trade(m.pool, usdtFirst, 2_000e6); // back, so that the average does not get used to it
-        _pass(10);
+        _pass(14);
         whale.trade(m.pool, !usdtFirst, 1.4e18);
-        assertTrue(_hold(id).expiry - clock <= 2 minutes, "the last two minutes");
+        assertTrue(_hold(id).expiry - clock <= 1 minutes, "the last minute");
         vm.prank(agent);
         assertTrue(desk.cashOut(id, 1) > 1e6, "less than it was, but not nothing");
     }

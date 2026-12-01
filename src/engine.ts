@@ -52,6 +52,8 @@ export interface Card {
   signingUntil?: number;
   /** the person said no while the hold was ahead, and the gain could not be taken yet */
   leaving?: boolean;
+  /** since when there has been nothing to take */
+  flatSince?: number;
   /** what holding this price for the time of a signature would cost, for a question without a hold */
   yesFee?: number;
   yesFeeMax?: number;
@@ -96,6 +98,9 @@ const COOLDOWN_S = 4 * 3600;      // the same market and direction
 const BREATHER_S = 12 * 60;       // between any two questions
 const RETRY_S = 10 * 60;          // the same market and direction, after the desk refused it
 const NO_GAIN_USDT = 0.02;        // a "no" on a hold that is ahead by this much is cashed out, not dropped
+const FLAT_S = 300;               // after a "no": how long the gain may be gone before the hold is let go
+const LAST_MINUTE_S = 60;         // the contract's guard for the agent's cash-outs ends here
+const LAST_CALL_S = 35;           // a pool that was pushed far down is sold into only now
 const CLOSES: Record<string, string> = { takeWithSignature: 'Taken', cashOut: 'CashedOut', letGo: 'LetGo' };
 
 export class Engine {
@@ -262,7 +267,7 @@ export class Engine {
 
   private async freshReference(asset: Asset): Promise<Reference> {
     const ref = this.refs[asset];
-    if (!ref || Date.now() - ref.at > 5_000) this.refs = await this.feeds.references();
+    if (!ref || Date.now() - ref.at > 500) this.refs = await this.feeds.references();
     const now = this.refs[asset];
     if (!now) throw new Refused('no-reference', 'Fewer than two exchanges quote this market right now.');
     return now;
@@ -369,12 +374,22 @@ export class Engine {
       const pay = h.buy ? fromUsdt(h.price) : fromUnits(asset, h.price);
       const receive = h.buy ? fromUnits(asset, h.held) : fromUsdt(h.held);
       const price = h.buy ? pay / receive : receive / pay;
+      const chain = {
+        holdId: id, status: 'open' as const, pay, receive, price, fee: fromUsdt(h.fee), minFee: fromUsdt(h.minFee), windowMin: Math.round((h.expiry - h.openedAt) / 60),
+        openedAt: h.openedAt, expiry: h.expiry, answerBy: answerBy(h.openedAt, h.expiry), openTx: log.transactionHash as Hex, openBlock: Number(log.blockNumber),
+      };
+      // a yes to a plain question whose answer got lost: the hold belongs to that card
+      const asked = this.cards.find(c => c.status === 'asking' && c.holdId === null && c.asset === asset && c.side === side && Math.abs(c.pay / pay - 1) < 1e-6);
+      if (asked && !this.hands.has(asked.id)) {
+        Object.assign(asked, chain);
+        this.note('adopted', { card: asked.id, asset, side });
+        continue;
+      }
       const mid = this.refs[asset]?.mid ?? price;
       const edgeBps = (h.buy ? mid / price - 1 : price / mid - 1) * 1e4;
       const card: Card = {
-        id: 0, holdId: id, asset, side, status: 'open', sizeUsdt: fromUsdt(h.usdtSize), pay, receive, payToken: h.buy ? 'USDT' : asset, receiveToken: h.buy ? asset : 'USDT',
-        price, exchange: mid, edgeBps, fee: fromUsdt(h.fee), minFee: fromUsdt(h.minFee), ratePerHour: 0, windowMin: Math.round((h.expiry - h.openedAt) / 60),
-        askedAt: h.openedAt, openedAt: h.openedAt, expiry: h.expiry, answerBy: answerBy(h.openedAt, h.expiry), openTx: log.transactionHash, openBlock: Number(log.blockNumber),
+        ...chain, id: 0, asset, side, sizeUsdt: fromUsdt(h.usdtSize), payToken: h.buy ? 'USDT' : asset, receiveToken: h.buy ? asset : 'USDT',
+        exchange: mid, edgeBps, ratePerHour: 0, askedAt: h.openedAt,
         decision: { choice: 'hold', why: 'worth-it', edgeBps, expectedMin: this.expectedMinutes(), price: null, expectedFeeBps: null, wait: null },
         facts: {}, reason: log.args.reason,
       };
@@ -521,12 +536,33 @@ export class Engine {
     if (now > card.expiry) {
       await this.withCard(card.id, async c => { await this.closeWith(c, 'letGo', [BigInt(c.holdId!)]); this.note('ran-out', { card: c.id, fee: round(c.feePaid!, 3) }); });
     } else if (card.leaving) {
-      // the person said no: the gain if there is one, and nothing more once it is gone for good
-      if (gain >= NO_GAIN_USDT) await this.withCard(card.id, c => this.cashOutNow(c));
-      else if (now >= card.answerBy) await this.withCard(card.id, c => this.letGo(c));
-    } else if (now >= card.answerBy && !reading && this.settings.autoCashOut && gain >= this.settings.minGainUsdt) {
+      // the person said no: the gain if there is one, and no more minutes once it has been gone for a while
+      const has = await this.gainOnChain(card);
+      if (has !== 'none') card.flatSince = undefined;
+      else card.flatSince ??= now;
+      if (has === 'some') await this.withCard(card.id, c => this.cashOutNow(c));
+      else if (has === 'none' && (now - card.flatSince! >= FLAT_S || now >= card.answerBy)) await this.withCard(card.id, c => this.letGo(c));
+    } else if (now >= card.answerBy && !reading && this.settings.autoCashOut && gain >= this.settings.minGainUsdt && this.worthSelling(card, now)) {
       await this.withCard(card.id, c => this.cashOutNow(c));
     }
+  }
+
+  /** In the last minute the contract lets the agent sell at any price. If the pool is far from the exchanges somebody
+   * may be pushing it, so that is done only when the hold is about to run out. */
+  private worthSelling(card: Card, now: number): boolean {
+    const left = card.expiry - now;
+    if (left > LAST_MINUTE_S || left <= LAST_CALL_S) return true;
+    const mid = this.refs[card.asset]?.mid;
+    const row = this.row(card.asset);
+    if (!mid || !row?.poolMid) return true;
+    const worse = card.side === 'buy' ? 1 - row.poolMid / mid : row.poolMid / mid - 1;
+    return worse < 0.03;
+  }
+
+  /** What the contract itself says about a cash-out now: a failed read is not "no gain". */
+  private async gainOnChain(card: Card): Promise<'some' | 'none' | 'unknown'> {
+    const problem = await this.fork.tryCall('agent', 'cashOut', [BigInt(card.holdId!), usdt(NO_GAIN_USDT)]);
+    return problem === null ? 'some' : problem === 'NoGain' || problem === 'TooExpensive' ? 'none' : 'unknown';
   }
 
   private async letGo(card: Card) {
@@ -592,8 +628,9 @@ export class Engine {
           card.answerMin = minutes;
           // "no" means the tokens are not wanted; what the hold has gained is still the person's. It is never dropped
           // while it is ahead: if the gain cannot be taken now, the hold stays open and the agent keeps trying.
-          if ((card.gainNow ?? 0) < NO_GAIN_USDT) await this.letGo(card);
-          else if (!await this.cashOutNow(card).then(() => true, () => false)) {
+          const has = await this.gainOnChain(card);
+          if (has === 'none') await this.letGo(card);
+          else if (has !== 'some' || !await this.cashOutNow(card).then(() => true, () => false)) {
             card.leaving = true;
             this.note('no-wait', { card: card.id });
           }
@@ -629,7 +666,7 @@ export class Engine {
 
   private async cashOutNow(card: Card) {
     await this.value(card);
-    await this.closeWith(card, 'cashOut', [BigInt(card.holdId!), usdt(Math.max(0, (card.gainNow ?? 0) * 0.9))]);
+    await this.closeWith(card, 'cashOut', [BigInt(card.holdId!), usdt(Math.max(NO_GAIN_USDT, (card.gainNow ?? 0) * 0.9))]);
     this.note(card.answerMin === undefined ? 'cash-out' : 'no-cash', { card: card.id, gain: round(card.gain!, 2) });
   }
 
