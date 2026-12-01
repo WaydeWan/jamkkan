@@ -10,8 +10,8 @@ import type { Address, Hex, PublicClient } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { deskAbi, deskBytecode, erc20Abi, routerAbi } from './abi.ts';
-import { clients, fromUnits, fromUsdt, units, usdt, wallet } from './chain.ts';
-import { ASSETS, FACTORY, HSK_RPC, MARKETS, PERMIT2, POOL_FEE, USDT, hskChain } from './config.ts';
+import { clients, fromUnits, fromUsdt, rpcCall, units, usdt, wallet, workingRpc } from './chain.ts';
+import { ASSETS, FACTORY, MARKETS, PERMIT2, POOL_FEE, USDT, hskChain } from './config.ts';
 import type { Asset, Side } from './config.ts';
 
 const ROUTER: Address = '0x56d15cF00b5D853D6eE4CbB1463E6DAD2899fBf5';
@@ -36,19 +36,12 @@ export interface Fork {
   tryCall(from: keyof Fork['accounts'], functionName: string, args: readonly unknown[]): Promise<string | null>;
 }
 
-async function rpcCall(url: string, method: string, params: unknown[]): Promise<any> {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  const body = await r.json() as { result?: unknown; error?: { message: string } };
-  if (body.error) throw new Error(`${method}: ${body.error.message}`);
-  return body.result;
-}
-
 export async function startFork({ port = 8745, log = false }: { port?: number; log?: boolean } = {}): Promise<Fork> {
   const rpc = `http://127.0.0.1:${port}`;
   // stay a few blocks behind the head so that the remote node can serve the state
-  const head = Number(BigInt(await rpcCall(HSK_RPC, 'eth_blockNumber', [])));
+  const { url, head } = await workingRpc();
   const startBlock = head - 5;
-  const child: ChildProcess = spawn(anvilPath(), ['--fork-url', HSK_RPC, '--fork-block-number', String(startBlock), '--chain-id', String(hskChain.id),
+  const child: ChildProcess = spawn(anvilPath(), ['--fork-url', url, '--fork-block-number', String(startBlock), '--chain-id', String(hskChain.id),
     '--port', String(port), '--no-cors', '--silent', '--no-rate-limit', '--retries', '8', '--timeout', '60000'], { stdio: log ? 'inherit' : 'ignore' });
   let dead: string | null = null;
   child.on('error', e => { dead = e.message; });

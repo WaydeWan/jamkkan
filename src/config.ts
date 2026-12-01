@@ -6,13 +6,14 @@ export type Side = 'buy' | 'sell';
 export const ASSETS: readonly Asset[] = ['WHSK', 'WETH', 'WBTC'];
 export const SIDES: readonly Side[] = ['buy', 'sell'];
 
-export const HSK_RPC = process.env.HSK_RPC_URL ?? 'https://mainnet.hsk.xyz';
+/** Public nodes of HSK Chain mainnet, tried in this order. */
+export const HSK_RPCS = process.env.HSK_RPC_URL ? [process.env.HSK_RPC_URL] : ['https://mainnet.hsk.xyz', 'https://mainnet02.hashkeychain.net'];
 
 export const hskChain = defineChain({
   id: 177,
   name: 'HashKey Chain',
   nativeCurrency: { name: 'HSK', symbol: 'HSK', decimals: 18 },
-  rpcUrls: { default: { http: [HSK_RPC] } },
+  rpcUrls: { default: { http: HSK_RPCS } },
   blockExplorers: { default: { name: 'Blockscout', url: 'https://hsk.blockscout.com' } },
 });
 

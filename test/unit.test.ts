@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeAbiParameters, hashTypedData, keccak256, toHex } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
-import { canonical, factsHash, quoteTypedData, takeTypedData } from '../src/chain.ts';
+import { canonical, factsHash, quoteTypedData, takeTypedData, workingRpc } from '../src/chain.ts';
 import { ASSETS, MARKETS, PERMIT2, SIDES, USDT } from '../src/config.ts';
 import { hourlyVol, parseTicker, reference } from '../src/feeds.ts';
 import { SEOUL, awakeDelay, expectedDelay, localMinutes, quietIn, quietLeft } from '../src/person.ts';
@@ -155,6 +155,26 @@ test('settings are checked and unknown keys refused', () => {
   assert.equal(DEFAULTS.clock.quietFrom, 0, 'the old settings are untouched');
   for (const bad of [{ assets: [] }, { assets: ['DOGE'] }, { sizeUsdt: 5 }, { sizeUsdt: 501 }, { sizeUsdt: NaN }, { maxWindowMin: 45 }, { autoCashOut: 'yes' }, { sides: 'long' }, { agentKey: 'x' }, { feeBudgetPerDay: -1 }]) {
     assert.throws(() => applySettings(DEFAULTS, bad as never), JSON.stringify(bad));
+  }
+});
+
+// ---------------------------------------------------------------- nodes
+
+test('a node that refuses is skipped for the next one', async () => {
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(url);
+    if (url === 'https://busy') return new Response('error code: 1015', { status: 429 });
+    if (url === 'https://page') return new Response('<!doctype html>');
+    return new Response(JSON.stringify({ result: '0x10' }));
+  }) as never;
+  try {
+    assert.deepEqual(await workingRpc(['https://busy', 'https://page', 'https://good', 'https://never']), { url: 'https://good', head: 16 });
+    assert.deepEqual(asked, ['https://busy', 'https://page', 'https://good']);
+    await assert.rejects(workingRpc(['https://busy']), /No HSK Chain node answers.*429/);
+  } finally {
+    globalThis.fetch = real;
   }
 });
 

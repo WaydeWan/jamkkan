@@ -84,7 +84,7 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo          # private fork of HSK Chain mainnet, http://127.0.0.1:8801
 npm run watch         # read only, on mainnet: what would the agent do right now?
-npm test              # 15 unit tests
+npm test              # 16 unit tests
 JAMKKAN_FORK=1 npm test    # plus 16 end-to-end tests on a fork
 cd contracts && forge test                                             # 71 unit, fuzz and invariant tests
 HSK_RPC_URL=https://mainnet.hsk.xyz forge test --match-path "test/fork/*"   # 12 tests on real pools and Permit2

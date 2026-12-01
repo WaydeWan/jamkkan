@@ -1,9 +1,26 @@
 import { createPublicClient, createWalletClient, encodeAbiParameters, formatUnits, hashTypedData, http, keccak256, parseUnits, toHex } from 'viem';
 import type { Account, Address, Hex, PublicClient, WalletClient } from 'viem';
 import { deskAbi, poolAbi, quoterAbi } from './abi.ts';
-import { ASSETS, MARKETS, PERMIT2, POOL_FEE, QUOTER_V2, USDT, hskChain } from './config.ts';
+import { ASSETS, HSK_RPCS, MARKETS, PERMIT2, POOL_FEE, QUOTER_V2, USDT, hskChain } from './config.ts';
 import type { Asset, Side } from './config.ts';
 import type { Reference } from './feeds.ts';
+
+export async function rpcCall(url: string, method: string, params: unknown[]): Promise<any> {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  if (!r.ok) throw new Error(`${method}: HTTP ${r.status}`);
+  const body = await r.json() as { result?: unknown; error?: { message: string } };
+  if (body.error) throw new Error(`${method}: ${body.error.message}`);
+  return body.result;
+}
+
+/** The first public node that answers, and its newest block. */
+export async function workingRpc(urls: readonly string[] = HSK_RPCS): Promise<{ url: string; head: number }> {
+  let last = 'no address';
+  for (const url of urls) {
+    try { return { url, head: Number(BigInt(await rpcCall(url, 'eth_blockNumber', []))) }; } catch (error) { last = (error as Error).message; }
+  }
+  throw new Error(`No HSK Chain node answers (${last}). Set HSK_RPC_URL to another one.`);
+}
 
 export function clients(rpcUrl: string): PublicClient {
   return createPublicClient({ chain: hskChain, transport: http(rpcUrl, { batch: true, retryCount: 2, timeout: 20_000 }) }) as PublicClient;

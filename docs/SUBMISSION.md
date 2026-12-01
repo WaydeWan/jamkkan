@@ -48,7 +48,7 @@ The writer is about even (+0.2 bps a hold) against the worst possible customer, 
 ## What is in the repository
 
 - `HoldDesk.sol`: holds, purses, signed quotes, average-price guard, daily meters, Permit2 yes, cash-out. 83 tests (unit, fuzz, invariants, pools that lie, and 12 on a fork of HSK Chain mainnet with the real pools, factory and Permit2).
-- The agent in TypeScript: five exchange feeds, pool quotes with fee and impact, fee model, hold/ask/leave decision, private-fork demo, page in three languages. 15 unit and 16 end-to-end tests.
+- The agent in TypeScript: five exchange feeds, pool quotes with fee and impact, fee model, hold/ask/leave decision, private-fork demo, page in three languages. 16 unit and 16 end-to-end tests.
 - docs/SECURITY.md: who can do what, measured worst cases, and the ten problems an independent review found in the first version, two of them severe. All are fixed and the attacks are tests.
 - The research scripts and their outputs.
 

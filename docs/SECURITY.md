@@ -44,7 +44,7 @@ The tests were checked by breaking the contract again: 31 broken versions, one c
 
 ## Tests
 
-83 contract tests: 69 unit and fuzz tests for every entry point and for pools that lie, an invariant suite with two traders, agents, owner, quoter, a moving price and time (books balance, the desk always holds what it owes, every open hold can be taken for exactly its price), and 12 tests on a fork of HSK Chain mainnet with the real pools, factory and Permit2. 15 unit tests and 16 end-to-end tests for the software.
+83 contract tests: 69 unit and fuzz tests for every entry point and for pools that lie, an invariant suite with two traders, agents, owner, quoter, a moving price and time (books balance, the desk always holds what it owes, every open hold can be taken for exactly its price), and 12 tests on a fork of HSK Chain mainnet with the real pools, factory and Permit2. 16 unit tests and 16 end-to-end tests for the software.
 
 ## Known limits
 

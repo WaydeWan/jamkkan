@@ -66,7 +66,7 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo      # HSK Chain 메인넷 개인 포크, http://127.0.0.1:8801
 npm run watch     # 메인넷 읽기 전용: 지금이라면 에이전트가 무엇을 할까
-npm test          # 단위 테스트 15개, JAMKKAN_FORK=1이면 포크 위의 16개도 (컨트랙트 테스트 83개는 contracts에서 forge test)
+npm test          # 단위 테스트 16개, JAMKKAN_FORK=1이면 포크 위의 16개도 (컨트랙트 테스트 83개는 contracts에서 forge test)
 ```
 
 ## 진짜와 시뮬레이션

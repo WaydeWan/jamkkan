@@ -68,7 +68,7 @@ git clone https://github.com/WaydeWan/jamkkan && cd jamkkan
 npm ci
 npm run demo      # HSK Chain 主网的本地分叉，http://127.0.0.1:8801
 npm run watch     # 只读主网：现在 Agent 会怎么做
-npm test          # 15 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 16 个（合约的 83 个测试在 contracts 里用 forge test）
+npm test          # 16 个单元测试；加 JAMKKAN_FORK=1 再跑分叉上的 16 个（合约的 83 个测试在 contracts 里用 forge test）
 ```
 
 ## 哪些是真的，哪些是模拟

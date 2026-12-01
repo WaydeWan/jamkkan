@@ -1,5 +1,5 @@
-import { clients, readMarkets } from './chain.ts';
-import { ASSETS, HSK_RPC, SIDES } from './config.ts';
+import { clients, readMarkets, workingRpc } from './chain.ts';
+import { ASSETS, SIDES } from './config.ts';
 import { Engine } from './engine.ts';
 import { readReferences, readVols } from './feeds.ts';
 import { startFork } from './fork.ts';
@@ -15,7 +15,7 @@ const flag = (name: string) => { const i = process.argv.indexOf(`--${name}`); re
 
 if (mode === 'watch') {
   // read only, on mainnet: what would the agent do right now?
-  const client = clients(HSK_RPC);
+  const client = clients((await workingRpc()).url);
   const size = Number(flag('size') ?? DEFAULTS.sizeUsdt);
   const refs = await readReferences();
   const [market, vols] = [await readMarkets(client, size, refs), await readVols()];
